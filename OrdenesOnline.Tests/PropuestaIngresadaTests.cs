@@ -78,6 +78,7 @@ public sealed class PropuestaIngresadaTests
             var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(settings.ConnectionString).Options;
             await using var context = new AppDbContext(options);
             await context.Database.ExecuteSqlRawAsync(await DatabaseTestScripts.ReadCreate());
+            await context.Database.ExecuteSqlRawAsync("SET IDENTITY_INSERT dbo.UserRepresentante ON; INSERT dbo.UserRepresentante(RepresentanteId,Nombre,Correo_Corporativo,Dni,Password) VALUES(7,'Actor de prueba','actor@example.com','70000007',0x01); SET IDENTITY_INSERT dbo.UserRepresentante OFF;");
             var scope = new FakeRepresentanteClientScopeRepository();
             var tracking = new PropuestaSeguimientoRepository(context, scope);
             var signing = new PropuestaDocuSignRepository(context);

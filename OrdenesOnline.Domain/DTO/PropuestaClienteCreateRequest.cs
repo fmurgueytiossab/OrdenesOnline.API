@@ -4,6 +4,11 @@ namespace OrdenesOnline.Domain.DTO;
 
 public sealed class PropuestaClienteCreateRequest : IValidatableObject
 {
+    public int? TitularRepresentanteId { get; set; }
+    public int? ResponsableOrdenRepresentanteId { get; set; }
+    public int? ResponsableOperacionRepresentanteId { get; set; }
+    [StringLength(9)] public string? ModalidadReferencia { get; set; }
+    [StringLength(64)] public string? RevisionResponsables { get; set; }
     private static readonly string[] MercadosPermitidos =
         ["BVL", "Canaccord", "Euroclear"];
 

@@ -227,7 +227,7 @@ public sealed record PropuestaClienteReviewResponse(
     decimal? Monto,
     string Mercado,
     string Vigencia,
-    string Estado);
+    string? Estado);
 
 public sealed class PropuestaClienteReviewRequest
 {

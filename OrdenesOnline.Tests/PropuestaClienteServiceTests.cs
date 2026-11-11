@@ -10,6 +10,24 @@ namespace OrdenesOnline.Tests;
 public sealed class PropuestaClienteServiceTests
 {
     [Fact]
+    public async Task SelectedFormalResponsibleReachesDocuSignWithoutChangingCreatorOrState()
+    {
+        var proposals=new FakePropuestaRepository();var signing=new FakeDocuSignService();
+        var config=RepresentantesConfiguracionTests.Configuration();
+
+        var settings=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Representantes:UsarGestoresExplicitos","true"}}).Build();
+        var responsibilities=new RepresentantesConfiguracionService(new RepresentantesConfiguracionTests.ConfigFake(config),
+            new RepresentantesConfiguracionTests.OpersabFake(),proposals,settings,TimeProvider.System);
+        var choices=await responsibilities.GetAsync(4,"C001","ABC",default);
+        var request=CreateRequest("BVL");request.TitularRepresentanteId=3;request.ResponsableOrdenRepresentanteId=2;
+        request.ResponsableOperacionRepresentanteId=5;request.ModalidadReferencia="Manual";request.RevisionResponsables=choices.Revision;
+        var result=await CreateService(proposals,signing,responsables:responsibilities).Create(4,request);
+        Assert.Equal(CreatePropuestaClienteStatus.Created,result.Status);Assert.Equal(1,proposals.AddCalls);Assert.Equal(1,signing.SendCalls);
+        Assert.Equal(4,proposals.SavedProposal!.CreadoPorRepresentanteId);Assert.Equal(3,proposals.SavedProposal.TitularRepresentanteId);
+        Assert.Equal("Persona 2",signing.FormalResponsible);Assert.Equal(5,proposals.SavedProposal.ResponsableOperacionRepresentanteId);
+        Assert.Equal("Pendiente",proposals.SavedProposal.Estado);
+    }
+    [Fact]
     public async Task LegacyReviewToken_CannotAcceptDocuSignProposal()
     {
         var proposals = new FakePropuestaRepository();
@@ -182,7 +200,8 @@ public sealed class PropuestaClienteServiceTests
         FakeActionTokenRepository? tokenRepository = null,
         IRepresentanteClientScopeRepository? clientScopeRepository = null,
         string utc = "2026-09-07T15:00:00Z",
-        FakeDocuSignRepository? docuSignRepository = null)
+        FakeDocuSignRepository? docuSignRepository = null,
+        IPropuestaResponsablesService? responsables = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -202,7 +221,7 @@ public sealed class PropuestaClienteServiceTests
             emailService,
             docuSignRepository ?? new FakeDocuSignRepository(),
             actionTokenService,
-            new MarketHoursService(configuration, new FixedTimeProvider(utc)));
+            new MarketHoursService(configuration, new FixedTimeProvider(utc)),responsables);
     }
 
     private static ActionTokenService CreateActionTokenService(
@@ -240,11 +259,13 @@ public sealed class PropuestaClienteServiceTests
         public FakeDocuSignService(bool throwOnSend) : this(null, throwOnSend) { }
         public int SendCalls { get; private set; }
         public string? Body { get; private set; }
+        public string? FormalResponsible {get;private set;}
         public Task<DocuSignPreparacion> PrepareAsync(string code, CancellationToken ct) =>
             Task.FromResult(new DocuSignPreparacion(Guid.NewGuid(), [new("Cliente", "Cliente", "+51999999999")]));
         public Task<DocuSignEnvio> SendAsync(Propuesta p, PropuestaClienteCreateRequest request, DocuSignPreparacion plan, CancellationToken ct)
         {
             _beforeSend?.Invoke(); SendCalls++;
+            FormalResponsible=p.NombreOperador;
             Body = $"{p.Mercado} {p.Tipo} {p.Instrumento} {p.Vigencia}";
             return Task.FromResult(new DocuSignEnvio(Guid.NewGuid(), !_throwOnSend, _throwOnSend ? "Pendiente" : null));
         }

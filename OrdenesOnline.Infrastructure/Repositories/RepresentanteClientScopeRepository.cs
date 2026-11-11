@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 using OrdenesOnline.Infrastructure.Persistence;
@@ -9,23 +10,44 @@ public sealed class RepresentanteClientScopeRepository : IRepresentanteClientSco
 {
     private readonly AppDbContext _appContext;
     private readonly OpersabDbContext _opersabContext;
+    private readonly IRepresentantesConfiguracionRepository? _configuration;
+    private readonly bool _explicit;
 
     public RepresentanteClientScopeRepository(
         AppDbContext appContext,
-        OpersabDbContext opersabContext)
+        OpersabDbContext opersabContext,
+        IRepresentantesConfiguracionRepository? configuration = null,
+        IConfiguration? settings = null)
     {
         _appContext = appContext;
         _opersabContext = opersabContext;
+        _configuration = configuration;
+        _explicit = bool.TryParse(settings?["Representantes:UsarGestoresExplicitos"],out var enabled)&&enabled;
     }
 
     public async Task<RepresentanteClientScope> GetAsync(
         int representanteId,
         CancellationToken cancellationToken = default)
     {
+        if (_explicit)
+        {
+            var config = await (_configuration??throw new InvalidOperationException("Falta el repositorio de configuracion.")).ReadAsync(cancellationToken);
+            var access=CarteraPolicy.Resolve(config,representanteId);
+            if(access.Consulta.Count==0)return new(false,[],[],[],[]);
+            var explicitGestores=CarteraPolicy.Gestores(config,access.Consulta);
+            async Task<List<string>> Clients(string[] codes)=>codes.Length==0?[]:await _opersabContext.Clientes.AsNoTracking()
+                .Where(x=>x.Estado!="9"&&x.Gestor!=null&&codes.Contains(x.Gestor)).Select(x=>x.Cosabcli).Distinct().ToListAsync(cancellationToken);
+            var read=access.ConsultaGlobalClientes
+                ?await _opersabContext.Clientes.AsNoTracking().Where(x=>x.Estado!="9").Select(x=>x.Cosabcli).Distinct().ToListAsync(cancellationToken)
+                :await Clients(explicitGestores);
+            var create=await Clients(CarteraPolicy.Gestores(config,access.Crear));
+            var enter=await Clients(CarteraPolicy.Gestores(config,access.Ingresar));
+            return new(true,explicitGestores,read,create,enter,access.ConsultaGlobalClientes);
+        }
         var representanteExiste = await _appContext.Representantes
             .AsNoTracking()
             .AnyAsync(
-                representante => representante.RepresentanteId == representanteId,
+                representante => representante.RepresentanteId == representanteId && representante.Activo,
                 cancellationToken);
 
         if (!representanteExiste)

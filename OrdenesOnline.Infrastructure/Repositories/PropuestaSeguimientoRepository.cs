@@ -26,14 +26,14 @@ public sealed class PropuestaSeguimientoRepository : IPropuestaSeguimientoReposi
         var proposal = await _appContext.Propuestas.AsNoTracking()
             .Where(p => p.PropuestaId == propuestaId)
             .Select(p => new { p.Cosabcli, p.Estado }).SingleOrDefaultAsync(cancellationToken);
-        if (proposal is null || !scope.Cosabcli.Contains(proposal.Cosabcli.Trim(), StringComparer.OrdinalIgnoreCase))
+        if (proposal is null || !scope.PuedeIngresar(proposal.Cosabcli))
             return MarcarPropuestaIngresadaStatus.NotFound;
         // Reintentar una solicitud ya aplicada no cambia la propuesta ni duplica acciones.
         if (proposal.Estado == PropuestaEstados.Ingresado) return MarcarPropuestaIngresadaStatus.Success;
 
         // La condicion y el cambio son una sola operacion: no basta con el estado recibido del navegador.
         var changed = await _appContext.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE p SET Estado={PropuestaEstados.Ingresado} FROM dbo.propuesta p
+            UPDATE p SET Estado={PropuestaEstados.Ingresado}, IngresadoPorRepresentanteId={representanteId}, FechaIngresoUtc=SYSUTCDATETIME() FROM dbo.propuesta p
             WHERE p.PropuestaId={propuestaId} AND p.Cosabcli={proposal.Cosabcli} AND p.Estado={PropuestaEstados.Aceptado}
               AND EXISTS (
                 SELECT 1 FROM dbo.PropuestaDocuSign d
@@ -83,6 +83,6 @@ public sealed class PropuestaSeguimientoRepository : IPropuestaSeguimientoReposi
                 """).Where(f => ids.Contains(f.PropuestaId)).ToListAsync(cancellationToken);
             foreach (var firma in batch) firmas[firma.PropuestaId] = firma;
         }
-        return new(true, proposals.Values.ToList(), firmas);
+        return new(true, proposals.Values.ToList(), firmas, scope.CosabcliIngresar);
     }
 }

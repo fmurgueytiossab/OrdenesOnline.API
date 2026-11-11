@@ -25,9 +25,20 @@ namespace OrdenesOnline.Domain.entities
         public string Vigencia { get; set; } = null!;
         public string Mercado { get; set; } = null!;
         [StringLength(20)]
-        public string Estado { get; set; } = PropuestaEstados.Pendiente;
+        public string? Estado { get; set; } = PropuestaEstados.Pendiente;
         [Column("Fecha_Registro")]
         public DateTime FechaRegistro { get; set; } = DateTime.UtcNow;
+        public int? CreadoPorRepresentanteId { get; set; }
+        public int? TitularRepresentanteId { get; set; }
+        public int? ResponsableOrdenRepresentanteId { get; set; }
+        public int? ResponsableOperacionRepresentanteId { get; set; }
+        public int? ReglaOrdenId { get; set; }
+        public int? ReglaOperacionId { get; set; }
+        public string? TipoRenta { get; set; }
+        public string? ModalidadReferencia { get; set; }
+        public string? NombreResponsableOperacion { get; set; }
+        public int? IngresadoPorRepresentanteId { get; set; }
+        public DateTime? FechaIngresoUtc { get; set; }
 
     }
 

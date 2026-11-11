@@ -1,0 +1,65 @@
+{
+  "aliases": {
+    "Aspillaga": "0100",
+    "Alcorta": "0078",
+    "Otegui": "0116",
+    "Lopez": "0119",
+    "Canales": "0021",
+    "Cecilia": "0048",
+    "Sonia": "0036",
+    "Lesly": "0083"
+  },
+  "corporateEmails": {
+    "14": "jmachuca@seminariosab.com.pe",
+    "20": "ebenavides@seminariosab.com.pe",
+    "25": "eleciñana@seminariosab.com.pe",
+    "27": "hmalca@seminariosab.com.pe",
+    "31": "fpacheco@seminariosab.com.pe",
+    "33": "bpeña@seminariosab.com.pe",
+    "39": "azapata@seminariosab.com.pe",
+    "41": "rpastor@seminariosab.com.pe",
+    "15": "lnunez@seminariosab.com.pe"
+  },
+  "confirmedLeadingZeroRows": [
+    3,
+    4,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    16,
+    17,
+    23,
+    25,
+    33,
+    40,
+    43
+  ],
+  "confirmedWithoutPortfolioRows": [
+    26,
+    33,
+    38,
+    39
+  ],
+  "masterReaderCodes": [
+    "0036",
+    "0048"
+  ],
+  "confirmedExistingEmailUpdateRows": [
+    9
+  ],
+  "pendingPeople": [
+    {
+      "Fila": 41,
+      "CodigoTrabajador": "",
+      "DocumentoExcel": "",
+      "NombreExcel": "PASTOR RAFAEL",
+      "Motivo": "Stand by solicitado. Cliente 001725 y DNI 07276763 verificados en OPERSAB; correo rpastor@seminariosab.com.pe confirmado. No cargar esta persona."
+    }
+  ]
+}

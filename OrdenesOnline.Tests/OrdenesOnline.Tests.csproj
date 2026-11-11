@@ -22,11 +22,14 @@
   <ItemGroup>
     <ProjectReference Include="..\OrdenesOnline.Application\OrdenesOnline.Application.csproj" />
     <ProjectReference Include="..\OrdenesOnline.Domain\OrdenesOnline.Domain.csproj" />
+    <ProjectReference Include="..\tools\RepresentantesImport\RepresentantesImport.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="..\Database\Create OrdenesOnline.Api.sql" Link="Database\Create OrdenesOnline.Api.sql" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\Database\Seed OrdenesOnline.Api.sql" Link="Database\Seed OrdenesOnline.Api.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures\Seed OrdenesOnline.Api.sql" Link="Database\Seed OrdenesOnline.Api.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\tools\RepresentantesImport\Sql\EsquemaRepresentantes.sql" Link="Database\Update 20261109 Representantes.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Database\Update OrdenesOnline.Api.sql" Link="Database\Update OrdenesOnline.Api.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

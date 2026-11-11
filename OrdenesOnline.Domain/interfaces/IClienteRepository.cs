@@ -8,5 +8,6 @@ public interface IClienteRepository
         string search,
         int take,
         IReadOnlyList<string> gestores,
+        bool consultaGlobalClientes = false,
         CancellationToken cancellationToken = default);
 }

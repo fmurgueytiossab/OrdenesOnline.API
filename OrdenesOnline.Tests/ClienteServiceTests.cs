@@ -110,18 +110,29 @@ public sealed class ClienteServiceTests
         public string? Search { get; private set; }
         public int Take { get; private set; }
         public IReadOnlyList<string>? Gestores { get; private set; }
+        public bool ConsultaGlobalClientes { get; private set; }
 
         public Task<IReadOnlyList<ClienteSearchResult>> SearchAsync(
             string search,
             int take,
             IReadOnlyList<string> gestores,
+            bool consultaGlobalClientes = false,
             CancellationToken cancellationToken = default)
         {
             SearchCalls++;
             Search = search;
             Take = take;
             Gestores = gestores;
+            ConsultaGlobalClientes = consultaGlobalClientes;
             return Task.FromResult<IReadOnlyList<ClienteSearchResult>>([]);
         }
+    }
+    [Fact] public async Task GlobalReaderWithoutGestoresQueriesClientsWithTheNormalSearchLimit()
+    {
+        var repository=new FakeClienteRepository();
+        var service=new ClienteService(repository,new FakeRepresentanteClientScopeRepository(gestores:[],consultaGlobalClientes:true));
+        var result=await service.Search(7,"cliente",200);
+        Assert.Equal(ClienteSearchStatus.Success,result.Status);Assert.Equal(1,repository.SearchCalls);
+        Assert.True(repository.ConsultaGlobalClientes);Assert.Equal(ClienteService.MaximumResultLimit,repository.Take);
     }
 }

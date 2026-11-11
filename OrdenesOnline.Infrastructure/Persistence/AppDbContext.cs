@@ -4,7 +4,7 @@ using OrdenesOnline.Domain.entities;
 
 namespace OrdenesOnline.Infrastructure.Persistence
 {
-    public class AppDbContext : DbContext
+    public partial class AppDbContext : DbContext
     {
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
         {
@@ -44,6 +44,7 @@ namespace OrdenesOnline.Infrastructure.Persistence
                 .HasKey(x => new { x.RepresentanteId, x.Cosabcli });
 
             modelBuilder.Entity<PasswordValidationResult>().HasNoKey();
+            ConfigureRepresentantes(modelBuilder);
         }
     }
 }

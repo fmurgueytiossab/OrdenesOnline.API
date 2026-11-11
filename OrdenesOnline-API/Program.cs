@@ -9,6 +9,10 @@ using OrdenesOnline.Infrastructure.Repositories;
 using OrdenesOnline_API.Features.Propuestas;
 using System.Text;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Data.SqlClient;
+using OrdenesOnline.Domain.DTO;
+using OrdenesOnline_API.Features.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("market-hours.json", optional: false, reloadOnChange: true)
@@ -48,7 +52,13 @@ builder.Services
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options=>options.AddPolicy("AdministrarRepresentantes",policy=>
+    policy.RequireAuthenticatedUser().AddRequirements(new RepresentantesAdminRequirement())));
+builder.Services.AddScoped<IAuthorizationHandler,RepresentantesAdminHandler>();
+builder.Services.AddScoped<IRepresentantesConfiguracionRepository,RepresentantesConfiguracionRepository>();
+builder.Services.AddScoped<IOpersabRepresentantesRepository,OpersabRepresentantesRepository>();
+builder.Services.AddScoped<RepresentantesConfiguracionService>();
+builder.Services.AddScoped<IPropuestaResponsablesService>(sp=>sp.GetRequiredService<RepresentantesConfiguracionService>());
 
 builder.Services.AddCors(options =>
 {
@@ -158,6 +168,25 @@ builder.Services.AddSwaggerGen();
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.Use(async (context,next)=>
+{
+    try { await next(context); }
+    catch(RepresentantesBusinessException ex)
+    {
+        context.Response.StatusCode=ex.StatusCode;
+        await context.Response.WriteAsJsonAsync(new ProblemDetails{Status=ex.StatusCode,Title=ex.Message});
+    }
+    catch(DbUpdateConcurrencyException)
+    {
+        context.Response.StatusCode=409;
+        await context.Response.WriteAsJsonAsync(new ProblemDetails{Status=409,Title="El registro cambio. Actualice y vuelva a seleccionar."});
+    }
+    catch(SqlException ex) when(ex.Number is 1205 or 51103)
+    {
+        context.Response.StatusCode=409;
+        await context.Response.WriteAsJsonAsync(new ProblemDetails{Status=409,Title="La configuracion cambio o esta siendo modificada. Actualice y reintente."});
+    }
+});
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
 app.UseDefaultFiles();

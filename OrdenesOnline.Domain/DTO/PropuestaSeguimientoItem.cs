@@ -15,7 +15,11 @@ public sealed record PropuestaSeguimientoItem(
     decimal? Precio,
     string Estado,
     string Mercado,
-    bool PuedeMarcarIngresado = false);
+    bool PuedeMarcarIngresado = false,
+    int? CreadoPorRepresentanteId = null, int? TitularRepresentanteId = null,
+    int? ResponsableOrdenRepresentanteId = null, int? ResponsableOperacionRepresentanteId = null,
+    string? NombreResponsableOrden = null, string? NombreResponsableOperacion = null,
+    string? ModalidadReferencia = null, string? TipoRenta = null);
 
 public sealed record PropuestaSeguimientoPage(
     IReadOnlyList<PropuestaSeguimientoItem> Items,

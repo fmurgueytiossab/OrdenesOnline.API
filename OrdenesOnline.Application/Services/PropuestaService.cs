@@ -48,6 +48,7 @@ public sealed class PropuestaService
         var propuesta = new Propuesta
         {
             NombreOperador = representante.Nombre,
+            CreadoPorRepresentanteId = representanteId,
             CorreoCorporativo = representante.CorreoCorporativo,
             Cosabcli = request.Cosabcli,
             Tipo = request.Tipo,
@@ -97,7 +98,8 @@ public enum CreatePropuestaStatus
     Created,
     RepresentanteNotFound,
     MarketClosed,
-    InvalidValidity
+    InvalidValidity,
+    Forbidden
 }
 
 public sealed record CreatePropuestaResult(

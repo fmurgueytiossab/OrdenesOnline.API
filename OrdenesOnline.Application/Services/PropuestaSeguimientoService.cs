@@ -39,7 +39,10 @@ public sealed class PropuestaSeguimientoService
                 p.PropuestaId, p.Cosabcli.Trim(), DateOnly.FromDateTime(local),
                 TimeOnly.FromDateTime(local), string.Empty, p.Instrumento.Trim(),
                 p.Tipo.Trim().ToUpperInvariant() is "V" or "VENTA" ? "V" : "C",
-                p.Cantidad, 0m, 0m, p.Cantidad, p.Precio, estado, GetChannel(p.Mercado), estado == "FIRMADO");
+                p.Cantidad, 0m, 0m, p.Cantidad, p.Precio, estado, GetChannel(p.Mercado), estado == "FIRMADO"
+                    && (snapshot.CosabcliIngresar is null || snapshot.CosabcliIngresar.Contains(p.Cosabcli.Trim(),StringComparer.OrdinalIgnoreCase)),
+                p.CreadoPorRepresentanteId,p.TitularRepresentanteId,p.ResponsableOrdenRepresentanteId,
+                p.ResponsableOperacionRepresentanteId,p.NombreOperador,p.NombreResponsableOperacion,p.ModalidadReferencia,p.TipoRenta);
         }).ToList();
 
         return new(PropuestaSeguimientoStatus.Success,
@@ -50,7 +53,7 @@ public sealed class PropuestaSeguimientoService
         int representanteId, int propuestaId, CancellationToken cancellationToken = default) =>
         _repository.MarkEnteredAsync(representanteId, propuestaId, cancellationToken);
 
-    private static string GetStatus(string status, PropuestaFirmaSeguimiento? firma)
+    private static string GetStatus(string? status, PropuestaFirmaSeguimiento? firma)
     {
         if (status == PropuestaEstados.Ingresado) return "INGRESADO";
         if (status == PropuestaEstados.Cancelado || firma?.EstadoSobre is "declined" or "voided") return "CANCELADO";

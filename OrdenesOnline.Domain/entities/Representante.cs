@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
@@ -17,6 +17,10 @@ namespace OrdenesOnline.Domain.entities
         public byte[] Password { get; set; } = null!;
         public string Nombre { get; set; } = null!;
         public string Dni { get; set; } = null!;
+        public string? CodigoTrabajador { get; set; }
+        public bool Activo { get; set; } = true;
+        public bool EsAdmin { get; set; }
+        public bool EsExterno { get; set; }
 
     }
 }

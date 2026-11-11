@@ -3,7 +3,8 @@ namespace OrdenesOnline.Domain.entities;
 public sealed record PropuestaSeguimientoSnapshot(
     bool RepresentanteExiste,
     IReadOnlyList<Propuesta> Propuestas,
-    IReadOnlyDictionary<int, PropuestaFirmaSeguimiento>? Firmas = null);
+    IReadOnlyDictionary<int, PropuestaFirmaSeguimiento>? Firmas = null,
+    IReadOnlyList<string>? CosabcliIngresar = null);
 
 public sealed class PropuestaFirmaSeguimiento
 {

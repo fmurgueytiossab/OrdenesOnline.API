@@ -13,6 +13,7 @@ public sealed class PropuestaClienteService
     private readonly IPropuestaDocuSignRepository _docuSignRepository;
     private readonly ActionTokenService _actionTokenService;
     private readonly MarketHoursService _marketHours;
+    private readonly IPropuestaResponsablesService? _responsables;
 
     public PropuestaClienteService(
         IPropuestaRepository propuestaRepository,
@@ -21,7 +22,8 @@ public sealed class PropuestaClienteService
         IDocuSignPropuestas docuSign,
         IPropuestaDocuSignRepository docuSignRepository,
         ActionTokenService actionTokenService,
-        MarketHoursService marketHours)
+        MarketHoursService marketHours,
+        IPropuestaResponsablesService? responsables = null)
     {
         _propuestaRepository = propuestaRepository;
         _representanteRepository = representanteRepository;
@@ -30,6 +32,7 @@ public sealed class PropuestaClienteService
         _docuSignRepository = docuSignRepository;
         _actionTokenService = actionTokenService;
         _marketHours = marketHours;
+        _responsables = responsables;
     }
 
     public async Task<CreatePropuestaClienteResult> Create(
@@ -65,6 +68,8 @@ public sealed class PropuestaClienteService
         }
 
         var hours = _marketHours.Get();
+        if (!clientScope.PuedeCrear(request.Cosabcli))
+            return new(CreatePropuestaClienteStatus.CosabcliForbidden);
         if (!_marketHours.TryResolveValidity(mercado, request.Vigencia, hours, out var validity))
             return new(CreatePropuestaClienteStatus.InvalidValidity);
         request.Vigencia = validity;
@@ -92,7 +97,18 @@ public sealed class PropuestaClienteService
             Estado = PropuestaEstados.Pendiente
         };
 
-        await _propuestaRepository.AddAsync(propuesta, cancellationToken);
+        if (_responsables?.Enabled == true)
+            await _responsables.SaveAsync(representanteId, propuesta, new(request.TitularRepresentanteId,
+                request.ResponsableOrdenRepresentanteId, request.ResponsableOperacionRepresentanteId,
+                request.ModalidadReferencia, request.RevisionResponsables), cancellationToken);
+        else
+        {
+            if (request.TitularRepresentanteId.HasValue || request.ResponsableOrdenRepresentanteId.HasValue
+                || request.ResponsableOperacionRepresentanteId.HasValue || request.ModalidadReferencia is not null)
+                throw new RepresentantesBusinessException("Los nuevos responsables aun no estan activados.");
+            propuesta.CreadoPorRepresentanteId = representanteId;
+            await _propuestaRepository.AddAsync(propuesta, cancellationToken);
+        }
 
         var envio = await _docuSign.SendAsync(propuesta, request, preparation, cancellationToken);
         return new(CreatePropuestaClienteStatus.Created, propuesta.PropuestaId,

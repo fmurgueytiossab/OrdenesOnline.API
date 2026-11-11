@@ -47,7 +47,7 @@ public sealed class ClienteService
             return new ClienteSearchServiceResult(ClienteSearchStatus.RepresentanteNotFound);
         }
 
-        if (clientScope.Gestores.Count == 0)
+        if (!clientScope.ConsultaGlobalClientes && clientScope.Gestores.Count == 0)
         {
             return new ClienteSearchServiceResult(ClienteSearchStatus.Success, []);
         }
@@ -57,6 +57,7 @@ public sealed class ClienteService
             normalizedSearch,
             effectiveLimit,
             clientScope.Gestores,
+            clientScope.ConsultaGlobalClientes,
             cancellationToken);
 
         return new ClienteSearchServiceResult(ClienteSearchStatus.Success, clients);

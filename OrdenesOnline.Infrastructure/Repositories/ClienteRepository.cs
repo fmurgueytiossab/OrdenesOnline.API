@@ -20,14 +20,14 @@ public sealed class ClienteRepository : IClienteRepository
         string search,
         int take,
         IReadOnlyList<string> gestores,
+        bool consultaGlobalClientes = false,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Clientes
             .AsNoTracking()
             .Where(cliente =>
                 cliente.Estado != "9" &&
-                cliente.Gestor != null &&
-                gestores.Contains(cliente.Gestor));
+                (consultaGlobalClientes || (cliente.Gestor != null && gestores.Contains(cliente.Gestor))));
 
         var terms = search.Split(
             ' ',

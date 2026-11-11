@@ -49,13 +49,15 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
     {
         var user = await _context.Representantes
             .AsNoTracking()
-            .Where(user => user.RepresentanteId == representanteId)
+            .Where(user => user.RepresentanteId == representanteId && user.Activo)
             .Select(user => new RepresentanteDTO
             {
                 RepresentanteId = user.RepresentanteId,
                 Nombre = user.Nombre,
                 CorreoCorporativo = user.CorreoCorporativo,
-                Dni = user.Dni
+                Dni = user.Dni,
+                Activo = user.Activo,
+                EsAdmin = user.EsAdmin,
             })
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -86,7 +88,10 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
-        return results.FirstOrDefault();
+        var result = results.FirstOrDefault();
+        if (result is not null && !await _context.Representantes.AsNoTracking()
+                .AnyAsync(x=>x.RepresentanteId==result.RepresentanteId&&x.Activo,cancellationToken)) return null;
+        return result;
     }
 
     public async Task<bool> UpdatePassword(
