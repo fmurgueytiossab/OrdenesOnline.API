@@ -25,6 +25,7 @@ public sealed class PropuestaSeguimientoService
         var (start, end) = PropuestaTrackingDay.GetUtcRange(DateTimeOffset.UtcNow);
         var proposals = snapshot.Propuestas
             .Where(p => p.FechaRegistro >= start && p.FechaRegistro < end)
+            .Where(p=>PropuestaIngresoPolicy.CumpleEtapaDeIngreso(representanteId,p,snapshot.Firmas?.GetValueOrDefault(p.PropuestaId)))
             .OrderBy(p => GetStatusPriority(GetStatus(p.Estado, snapshot.Firmas?.GetValueOrDefault(p.PropuestaId))))
             .ThenByDescending(p => p.FechaRegistro)
             .ThenByDescending(p => p.PropuestaId)
@@ -39,10 +40,14 @@ public sealed class PropuestaSeguimientoService
                 p.PropuestaId, p.Cosabcli.Trim(), DateOnly.FromDateTime(local),
                 TimeOnly.FromDateTime(local), string.Empty, p.Instrumento.Trim(),
                 p.Tipo.Trim().ToUpperInvariant() is "V" or "VENTA" ? "V" : "C",
-                p.Cantidad, 0m, 0m, p.Cantidad, p.Precio, estado, GetChannel(p.Mercado), estado == "FIRMADO"
-                    && (snapshot.CosabcliIngresar is null || snapshot.CosabcliIngresar.Contains(p.Cosabcli.Trim(),StringComparer.OrdinalIgnoreCase)),
+                p.Cantidad, 0m, 0m, p.Cantidad, p.Precio, estado, GetChannel(p.Mercado),
+                p.ResponsableOperacionRepresentanteId==representanteId && PropuestaIngresoPolicy.Lista(p,firma),
                 p.CreadoPorRepresentanteId,p.TitularRepresentanteId,p.ResponsableOrdenRepresentanteId,
-                p.ResponsableOperacionRepresentanteId,p.NombreOperador,p.NombreResponsableOperacion,p.ModalidadReferencia,p.TipoRenta);
+                p.ResponsableOperacionRepresentanteId,p.NombreOperador,
+                p.ResponsableOperacionRepresentanteId is int executorId ? snapshot.NombresEjecutores?.GetValueOrDefault(executorId) : null,
+                p.ModalidadReferencia,p.TipoRenta,p.IngresadoPorRepresentanteId,
+                p.IngresadoPorRepresentanteId is int enteredBy ? snapshot.NombresIngresadores?.GetValueOrDefault(enteredBy) : null,
+                p.FechaIngresoUtc.HasValue?DateTime.SpecifyKind(p.FechaIngresoUtc.Value,DateTimeKind.Utc):null);
         }).ToList();
 
         return new(PropuestaSeguimientoStatus.Success,

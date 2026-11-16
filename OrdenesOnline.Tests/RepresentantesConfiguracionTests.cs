@@ -8,6 +8,26 @@ namespace OrdenesOnline.Tests;
 
 public sealed class RepresentantesConfiguracionTests
 {
+    [Theory]
+    [InlineData("sin_membresia")]
+    [InlineData("membresia_inactiva")]
+    [InlineData("grupo_inactivo")]
+    [InlineData("padre_inactivo")]
+    public async Task ActiveGroupIsRequiredToCreateEvenOwnPortfolioAndAdministratorDoesNotBypassIt(string scenario)
+    {
+        var f=new Fixture();f.Config.Usuarios[2]=f.Config.Usuarios[2] with{EsAdmin=true};
+        var member=f.Config.Miembros.Single(m=>m.RepresentanteId==3);
+        if(scenario=="sin_membresia")f.Config.Miembros.Remove(member);
+        if(scenario=="membresia_inactiva")member.Activo=false;
+        if(scenario=="grupo_inactivo")f.Config.Grupos.Single(g=>g.GrupoId==30).Activo=false;
+        if(scenario=="padre_inactivo")f.Config.Grupos.Single(g=>g.GrupoId==20).Activo=false;
+        var access=CarteraPolicy.Resolve(f.Config,3);
+        Assert.False(access.TieneGrupoActivo);Assert.Empty(access.Crear);Assert.Contains(3,access.Consulta);
+        var choices=await f.Service.GetAsync(3,"000123","ACCION",default);
+        var titular=Assert.Single(choices.Titulares);Assert.False(titular.PuedeCrear);Assert.Equal(CarteraPolicy.GrupoRequerido,titular.Error);
+        await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>f.Service.SaveAsync(3,new(){Cosabcli="000123",Instrumento="ACCION"},new(3,2,5,"Manual",choices.Revision),default));
+        Assert.Empty(f.Proposals.Saved);
+    }
     private static UsuarioRepresentanteInfo User(int id)=>new(id,$"Persona {id}",$"persona{id}@seminariosab.com.pe","12345678",null,true,false,false);
     internal static ConfiguracionRepresentantes Configuration()=>new() {
         Revision=new('A',64),Usuarios=[User(1),User(2),User(3),User(4),User(5),User(6)],
@@ -99,14 +119,38 @@ public sealed class RepresentantesConfiguracionTests
         var ex=await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>f.Service.SaveAsync(3,new(){Cosabcli="000123",Instrumento="ACCION"},new(3,2,5,"Manual",options.Revision),default));
         Assert.Equal(409,ex.StatusCode);Assert.Empty(f.Proposals.Saved);
         var refresh=await f.Service.GetAsync(3,"000123","ACCION",default);
-        Assert.Equal(6,Assert.Single(refresh.Titulares[0].Operacion).RepresentanteId);
+        Assert.Equal(6,Assert.Single(refresh.Titulares[0].Operacion,x=>x.Disponible).RepresentanteId);
+        Assert.False(refresh.Titulares[0].Operacion.Single(x=>x.RepresentanteId==5).Disponible);
+        var unavailable=await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>f.Service.SaveAsync(3,new(){Cosabcli="000123",Instrumento="ACCION"},new(3,2,5,"Manual",refresh.Revision),default));
+        Assert.Equal(403,unavailable.StatusCode);Assert.Empty(f.Proposals.Saved);
     }
-    [Fact] public async Task InactiveAndAbsentExecutorsAreExcludedAndNoFallbackIsInvented()
+    [Fact] public async Task OwnerOnMedicalLeaveIsVisibleInBothRolesButCannotBeSelectedUntilCancellation()
+    {
+        var f=new Fixture();foreach(var rule in f.Config.Reglas)rule.ModoResolucion="TITULAR";
+        f.Config.Motivos.Add(new(){MotivoAusenciaId=1,Nombre="Descanso médico",Codigo="DESCANSO_MEDICO"});
+        var absence=new RepresentanteAusencia{RepresentanteId=3,MotivoAusenciaId=1,DesdeUtc=DateTime.UtcNow.AddHours(-1),HastaUtc=DateTime.UtcNow.AddHours(1)};
+        f.Config.Ausencias.Add(absence);
+        var options=await f.Service.GetAsync(3,"000123","ACCION",default);var titular=Assert.Single(options.Titulares);
+        Assert.Equal(3,titular.RepresentanteId);
+        foreach(var person in new[]{Assert.Single(titular.Orden),Assert.Single(titular.Operacion)})
+        {
+            Assert.Equal(3,person.RepresentanteId);Assert.Equal("Persona 3",person.Nombre);Assert.False(person.Disponible);Assert.Equal("Descanso médico",person.MotivoNoDisponible);
+        }
+        Assert.Contains("Descanso médico",titular.Error);
+        await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>f.Service.SaveAsync(3,new(){Cosabcli="000123",Instrumento="ACCION"},new(3,3,3,"Inmediata",options.Revision),default));
+        Assert.Empty(f.Proposals.Saved);
+        absence.Cancelada=true;
+        var restored=await f.Service.GetAsync(3,"000123","ACCION",default);
+        Assert.True(Assert.Single(restored.Titulares[0].Orden).Disponible);Assert.True(Assert.Single(restored.Titulares[0].Operacion).Disponible);
+        Assert.Null(restored.Titulares[0].Error);Assert.NotEqual(options.Revision,restored.Revision);
+    }
+    [Fact] public async Task InactiveAndAbsentExecutorsRemainVisibleButUnavailableWithoutInventingFallbacks()
     {
         var f=new Fixture();f.Config.Usuarios[4]=f.Config.Usuarios[4] with{Activo=false};
         f.Config.Ausencias.Add(new(){RepresentanteId=6,DesdeUtc=DateTime.UtcNow.AddDays(-1),HastaUtc=DateTime.UtcNow.AddDays(1)});
         var options=await f.Service.GetAsync(3,"000123","ACCION",default);
-        Assert.Empty(options.Titulares[0].Operacion);Assert.NotNull(options.Titulares[0].Error);
+        Assert.Equal(2,options.Titulares[0].Operacion.Count);
+        Assert.All(options.Titulares[0].Operacion,x=>Assert.False(x.Disponible));Assert.NotNull(options.Titulares[0].Error);
     }
     [Fact] public async Task MultipleOptionsRequireExplicitChoiceAndUnknownClientIsDenied()
     {

@@ -54,6 +54,8 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
             case "grupo":
                 Require(!string.IsNullOrWhiteSpace(v.Nombre)&&v.Nombre.Length<=100,"Nombre de grupo invalido.");
                 Require(v.Id==0||c.Grupos.Any(x=>x.GrupoId==v.Id),"Grupo inexistente.");
+                Require(!c.Grupos.Any(x=>x.GrupoId!=v.Id&&string.Equals(x.Nombre.Trim(),v.Nombre.Trim(),StringComparison.OrdinalIgnoreCase)),
+                    "Ya existe un grupo con ese nombre.",409);
                 var next=v.GrupoPadreId;HashSet<int> seen=[];var levels=0;
                 while(next.HasValue)
                 {
@@ -72,7 +74,7 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
             case "ausencia":
                 if(v.Id!=0){Require(c.Ausencias.Any(x=>x.AusenciaId==v.Id&&x.RepresentanteId==v.RepresentanteId&&!x.Cancelada),"Ausencia inexistente o cancelada.");break;}
                 Require(v.Desde.HasValue&&v.Hasta.HasValue&&v.Hasta>v.Desde,"Indique un intervalo valido con zona horaria.");
-                Require(c.Motivos.Any(x=>x.MotivoAusenciaId==v.MotivoAusenciaId&&x.Activo),"Motivo de ausencia invalido.");
+                v.Detalle=RepresentanteAusenciasService.ValidateDetail(c,v.MotivoAusenciaId,v.Detalle);
                 Require(!c.Ausencias.Any(x=>x.RepresentanteId==v.RepresentanteId&&!x.Cancelada&&x.DesdeUtc<v.Hasta!.Value.UtcDateTime&&x.HastaUtc>v.Desde!.Value.UtcDateTime),"La ausencia se superpone con otra vigente.",409);break;
             case "usuario":Require(v.Activo||v.RepresentanteId!=actor,"No puede desactivar su propia cuenta administradora.");break;
             default:throw new RepresentantesBusinessException("Tipo de cambio no permitido.",400);
@@ -91,24 +93,39 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
             access.ConsultaGlobalClientes?409:403);
         var instrument=await opersab.InstrumentoAsync(instrumento,ct);
         var now=clock.GetUtcNow().UtcDateTime;
-        bool Available(int id)=>!c.Ausencias.Any(x=>x.RepresentanteId==id&&!x.Cancelada&&x.DesdeUtc<=now&&now<x.HastaUtc);
+        string? UnavailableReason(UsuarioRepresentanteInfo user)
+        {
+            if(!user.Activo)return "Cuenta inactiva";
+            if(string.IsNullOrWhiteSpace(user.Nombre)||!Corporate(user.CorreoCorporativo))return "Nombre o correo corporativo inválido";
+            var reasons=c.Ausencias.Where(x=>x.RepresentanteId==user.RepresentanteId&&!x.Cancelada&&x.DesdeUtc<=now&&now<x.HastaUtc)
+                .Select(x=>c.Motivos.SingleOrDefault(m=>m.MotivoAusenciaId==x.MotivoAusenciaId)?.Nombre??"Ausencia vigente")
+                .Distinct().Order().ToArray();
+            return reasons.Length==0?null:string.Join(" / ",reasons);
+        }
         var result=new List<TitularResponsablesDTO>();
         foreach(var id in titularIds)
         {
             var titular=c.Usuarios.Single(x=>x.RepresentanteId==id);
             ReglaResponsable? Rule(string action)=>c.Reglas.SingleOrDefault(x=>x.Activo&&x.TitularRepresentanteId==id&&x.TipoRenta==instrument.Renta&&x.Accion==action);
             var order=Rule("ENVIO_ORDEN");var execution=Rule("ENVIO_OPERACION");
-            List<ResponsableOpcionDTO> Options(ReglaResponsable? r,bool operation)
+            List<ResponsableOpcionDTO> Options(ReglaResponsable? r)
             {
                 if(r is null)return [];
                 var ids=r.ModoResolucion=="TITULAR"?[id]:c.Opciones.Where(x=>x.ReglaId==r.ReglaId).Select(x=>x.ResponsableRepresentanteId).ToArray();
-                return c.Usuarios.Where(x=>x.Activo&&ids.Contains(x.RepresentanteId)&&!string.IsNullOrWhiteSpace(x.Nombre)&&Corporate(x.CorreoCorporativo)&&(!operation||Available(x.RepresentanteId)))
-                    .OrderBy(x=>x.RepresentanteId).Select(x=>new ResponsableOpcionDTO(x.RepresentanteId,x.Nombre,x.CorreoCorporativo)).ToList();
+                return c.Usuarios.Where(x=>ids.Contains(x.RepresentanteId)).OrderBy(x=>x.RepresentanteId).Select(x=>
+                {
+                    var reason=UnavailableReason(x);
+                    return new ResponsableOpcionDTO(x.RepresentanteId,x.Nombre,x.CorreoCorporativo,reason is null,reason);
+                }).ToList();
             }
-            var orders=Options(order,false);var operations=Options(execution,true);
-            var error=order is null||execution is null?"Falta configurar una regla de orden o ejecucion para esta renta.":
-                orders.Count==0?"No hay responsable de orden activo con nombre y correo corporativo validos.":
-                operations.Count==0?"No hay ejecutores disponibles, activos y habilitados con nombre y correo corporativo validos.":null;
+            var orders=Options(order);var operations=Options(execution);
+            string Unavailable(string role,IReadOnlyList<ResponsableOpcionDTO> people)=>people.Count==1
+                ? $"{people[0].Nombre} no está disponible: {people[0].MotivoNoDisponible}. No se puede enviar la orden."
+                : $"No hay {role} disponibles. Revise sus estados de disponibilidad.";
+            var error=!access.TieneGrupoActivo?CarteraPolicy.GrupoRequerido:
+                order is null||execution is null?"Falta configurar una regla de orden o ejecucion para esta renta.":
+                !orders.Any(x=>x.Disponible)?Unavailable("responsables de orden",orders):
+                !operations.Any(x=>x.Disponible)?Unavailable("ejecutores",operations):null;
             result.Add(new(id,titular.Nombre,access.Crear.Contains(id),order?.ReglaId,execution?.ReglaId,orders,operations,error));
         }
         var revision=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(c.Revision+JsonSerializer.Serialize(new {actorId,cosabcli,instrumento,gestor,instrument.Renta,result}))));
@@ -127,14 +144,14 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
             Require(t.Error is null,t.Error??"Reglas incompletas.",409);
             ResponsableOpcionDTO Select(IReadOnlyList<ResponsableOpcionDTO> list,int? selected)
             {
-                var person=selected.HasValue?list.SingleOrDefault(x=>x.RepresentanteId==selected):list.Count==1?list[0]:null;
+                var available=list.Where(x=>x.Disponible).ToArray();
+                var person=selected.HasValue?available.SingleOrDefault(x=>x.RepresentanteId==selected):available.Length==1?available[0]:null;
                 Require(person is not null,"Seleccione un responsable permitido y disponible.",403);return person!;
             }
             var order=Select(t.Orden,v.ResponsableOrdenRepresentanteId);var operation=Select(t.Operacion,v.ResponsableOperacionRepresentanteId);
             Require(v.ModalidadReferencia is "Inmediata" or "Manual","Seleccione Inmediata o Manual.");
             p.CreadoPorRepresentanteId=actorId;p.TitularRepresentanteId=t.RepresentanteId;p.ResponsableOrdenRepresentanteId=order.RepresentanteId;
             p.ResponsableOperacionRepresentanteId=operation.RepresentanteId;p.NombreOperador=order.Nombre;p.CorreoCorporativo=order.CorreoCorporativo;
-            p.NombreResponsableOperacion=operation.Nombre;
             p.TipoRenta=options.TipoRenta;p.ModalidadReferencia=v.ModalidadReferencia;p.ReglaOrdenId=t.ReglaOrdenId;p.ReglaOperacionId=t.ReglaOperacionId;
             await propuestas.AddAsync(p,token);return true;
         },sourceToken),ct);

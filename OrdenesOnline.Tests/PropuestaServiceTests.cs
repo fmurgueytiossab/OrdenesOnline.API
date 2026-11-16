@@ -11,6 +11,12 @@ namespace OrdenesOnline.Tests;
 
 public sealed class PropuestaServiceTests
 {
+    [Fact] public async Task DirectRepresentativeSubmissionWithoutGroupIsRejectedWithoutSavingOrCallingZapier()
+    {
+        var proposals=new FakePropuestaRepository();var config=MembershipConfiguration.Create();config.Miembros.Clear();
+        var result=await CreateService(proposals,new FakeRepresentanteRepository(),HttpStatusCode.OK,membershipConfiguration:config).Create(7,CreateRequest());
+        Assert.Equal(CreatePropuestaStatus.Forbidden,result.Status);Assert.Equal(CarteraPolicy.GrupoRequerido,result.Message);Assert.Equal(0,proposals.AddCalls);
+    }
     [Theory]
     [InlineData("BVL")]
     [InlineData("Canaccord")]
@@ -87,7 +93,8 @@ public sealed class PropuestaServiceTests
         IRepresentanteRepository representanteRepository,
         HttpStatusCode zapierStatus,
         string utc = "2026-09-07T15:00:00Z",
-        string? zapierWebhookUrl = "https://example.test/webhook")
+        string? zapierWebhookUrl = "https://example.test/webhook",
+        ConfiguracionRepresentantes? membershipConfiguration = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -103,7 +110,8 @@ public sealed class PropuestaServiceTests
             representanteRepository,
             zapierService,
             NullLogger<PropuestaService>.Instance,
-            new MarketHoursService(configuration, new FixedTimeProvider(utc)));
+            new MarketHoursService(configuration, new FixedTimeProvider(utc)),
+            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()));
     }
 
     private static PropuestaCreateRequest CreateRequest() => new()

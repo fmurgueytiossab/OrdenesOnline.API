@@ -12,19 +12,22 @@ public sealed class PropuestaService
     private readonly ZapierService _zapierService;
     private readonly ILogger<PropuestaService> _logger;
     private readonly MarketHoursService _marketHours;
+    private readonly IRepresentantesConfiguracionRepository _configuration;
 
     public PropuestaService(
         IPropuestaRepository propuestaRepository,
         IRepresentanteRepository representanteRepository,
         ZapierService zapierService,
         ILogger<PropuestaService> logger,
-        MarketHoursService marketHours)
+        MarketHoursService marketHours,
+        IRepresentantesConfiguracionRepository configuration)
     {
         _propuestaRepository = propuestaRepository;
         _representanteRepository = representanteRepository;
         _zapierService = zapierService;
         _logger = logger;
         _marketHours = marketHours;
+        _configuration = configuration;
     }
 
     public async Task<CreatePropuestaResult> Create(
@@ -62,7 +65,13 @@ public sealed class PropuestaService
             Estado = PropuestaEstados.Pendiente
         };
 
-        await _propuestaRepository.AddAsync(propuesta, cancellationToken);
+        var permitted=await _configuration.TransactionAsync(false,async token=>
+        {
+            if(!CarteraPolicy.Resolve(await _configuration.ReadAsync(token),representanteId).TieneGrupoActivo)return false;
+            await _propuestaRepository.AddAsync(propuesta,token);
+            return true;
+        },cancellationToken);
+        if(!permitted)return new(CreatePropuestaStatus.Forbidden,Message:CarteraPolicy.GrupoRequerido);
 
         var notificationDelivered = true;
         try

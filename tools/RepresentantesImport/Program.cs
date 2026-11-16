@@ -35,7 +35,7 @@ try
         async Task<string> Server(SqlConnection c){await using var cmd=new SqlCommand("SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))",c);return (string)(await cmd.ExecuteScalarAsync())!;}
         var server=await Server(target);if(!server.Equals(await Server(sourceConnection),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("El Update consolidado requiere ambas bases en el mismo servidor SQL.");
         var actor=int.TryParse(Required("--actor"),out var actorId)?actorId:throw new ArgumentException("Actor invalido.");
-        var sql=ConsolidatedUpdate.Generate(Path.Combine(AppContext.BaseDirectory,"Sql"),result,server,targetBuilder.InitialCatalog,sourceBuilder.InitialCatalog,actor,Required("--first-admin-dni"));
+        var sql=ConsolidatedUpdate.Generate(Path.Combine(AppContext.BaseDirectory,"Sql"),result,server,targetBuilder.InitialCatalog,sourceBuilder.InitialCatalog,actor,Required("--first-admin-dni"),resolutions.AdministradoresIniciales);
         await File.WriteAllTextAsync(updatePath,sql);Console.WriteLine("Update autocontenido generado con Aplicar=0; no se ejecuto SQL de escritura.");
     }
     if(options.ContainsKey("--apply"))

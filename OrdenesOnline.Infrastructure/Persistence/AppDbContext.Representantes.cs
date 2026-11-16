@@ -29,6 +29,8 @@ public partial class AppDbContext
         rg.HasKey(x => new { x.RepresentanteId,x.CodigoGestor }); rg.Property(x=>x.CodigoGestor).HasMaxLength(6).IsUnicode(false);
         rg.HasOne<Representante>().WithMany().HasForeignKey(x=>x.RepresentanteId).OnDelete(DeleteBehavior.Restrict);
         var g=b.Entity<GrupoRepresentante>(); Audited(g,"GrupoRepresentante"); g.HasKey(x=>x.GrupoId);
+        // La tabla tiene TR_GrupoRepresentante_SinCiclos; SQL Server no admite OUTPUT directo con triggers.
+        g.ToTable("GrupoRepresentante",table=>table.UseSqlOutputClause(false));
         g.Property(x=>x.Nombre).HasMaxLength(100);
         g.HasOne<GrupoRepresentante>().WithMany().HasForeignKey(x=>x.GrupoPadreId).OnDelete(DeleteBehavior.Restrict);
         var m=b.Entity<GrupoRepresentanteMiembro>(); Audited(m,"GrupoRepresentanteMiembro"); m.HasKey(x=>new{x.GrupoId,x.RepresentanteId});
@@ -46,6 +48,7 @@ public partial class AppDbContext
         o.HasOne<Representante>().WithMany().HasForeignKey(x=>x.ResponsableRepresentanteId).OnDelete(DeleteBehavior.Restrict);
         var a=b.Entity<RepresentanteAusencia>(); Audited(a,"RepresentanteAusencia"); a.HasKey(x=>x.AusenciaId);
         a.Property(x=>x.DesdeUtc).HasPrecision(3); a.Property(x=>x.HastaUtc).HasPrecision(3);
+        a.Property(x=>x.Detalle).HasMaxLength(500);
         a.HasOne<Representante>().WithMany().HasForeignKey(x=>x.RepresentanteId).OnDelete(DeleteBehavior.Restrict);
         a.HasOne<MotivoAusencia>().WithMany().HasForeignKey(x=>x.MotivoAusenciaId).OnDelete(DeleteBehavior.Restrict);
         var motivo=b.Entity<MotivoAusencia>(); motivo.ToTable("MotivoAusencia"); motivo.HasKey(x=>x.MotivoAusenciaId);
@@ -55,7 +58,6 @@ public partial class AppDbContext
         audit.Property(x=>x.FechaUtc).HasPrecision(3);
         var prop=b.Entity<Propuesta>(); prop.Property(x=>x.TipoRenta).HasColumnType("char(2)");
         prop.Property(x=>x.ModalidadReferencia).HasMaxLength(9).IsUnicode(false);
-        prop.Property(x=>x.NombreResponsableOperacion).HasMaxLength(100);
         prop.Property(x=>x.FechaIngresoUtc).HasPrecision(3);
         prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.CreadoPorRepresentanteId).OnDelete(DeleteBehavior.Restrict);
         prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.TitularRepresentanteId).OnDelete(DeleteBehavior.Restrict);

@@ -6,6 +6,34 @@ namespace OrdenesOnline.Tests;
 
 public sealed class PropuestaSeguimientoServiceTests
 {
+    [Fact] public async Task ExecutorQueueIsFilteredBeforePaginationAndCreatorRetainsTheWholeLifecycle()
+    {
+        var proposals=Enumerable.Range(1,5).Select(id=>Proposal(id,"BVL")).ToArray();
+        foreach(var p in proposals){p.CreadoPorRepresentanteId=1;p.ResponsableOperacionRepresentanteId=7;}
+        proposals[2].Estado=PropuestaEstados.Aceptado;proposals[3].Estado=PropuestaEstados.Ingresado;
+        proposals[3].IngresadoPorRepresentanteId=7;proposals[3].FechaIngresoUtc=DateTime.UtcNow;
+        proposals[4].Estado=PropuestaEstados.Cancelado;
+        var signatures=new Dictionary<int,PropuestaFirmaSeguimiento>{
+            [2]=new(){PropuestaId=2,EstadoSobre="sent"},
+            [3]=new(){PropuestaId=3,EstadoSobre="completed",FirmasRequeridas=2,FirmasCompletadas=2,TotalFirmantes=2}
+        };
+        var names=new Dictionary<int,string>{{7,"Miguel"}};
+        var service=new PropuestaSeguimientoService(new FakeRepository(new(true,proposals,signatures,NombresEjecutores:names,NombresIngresadores:names)));
+        var first=(await service.Get(7,1,1)).Page!;Assert.Equal(2,first.TotalCount);
+        Assert.Equal(3,Assert.Single(first.Items).CodigoOrden);Assert.True(first.Items[0].PuedeMarcarIngresado);
+        var entered=Assert.Single((await service.Get(7,2,1)).Page!.Items);Assert.Equal(4,entered.CodigoOrden);
+        Assert.Equal("Miguel",entered.NombreIngresadoPor);Assert.Equal(DateTimeKind.Utc,entered.FechaIngresoUtc!.Value.Kind);
+        var creator=(await service.Get(1,1,20)).Page!;Assert.Equal(5,creator.TotalCount);
+        Assert.False(creator.Items.Single(p=>p.CodigoOrden==3).PuedeMarcarIngresado);
+    }
+
+    [Fact] public async Task LegacyProposalWithoutExecutorCannotBeMarkedEvenWhenThePortfolioAllowsIt()
+    {
+        var p=Proposal(1,"BVL");p.ResponsableOperacionRepresentanteId=null;p.Estado=PropuestaEstados.Aceptado;
+        var signatures=new Dictionary<int,PropuestaFirmaSeguimiento>{{1,new(){PropuestaId=1,EstadoSobre="completed",FirmasRequeridas=1,FirmasCompletadas=1,TotalFirmantes=1}}};
+        var service=new PropuestaSeguimientoService(new FakeRepository(new(true,[p],signatures,["C001"])));
+        Assert.False(Assert.Single((await service.Get(7,1,20)).Page!.Items).PuedeMarcarIngresado);
+    }
     [Theory]
     [InlineData("BVL", "BVL")]
     [InlineData("Local", "BVL")]
@@ -127,7 +155,7 @@ public sealed class PropuestaSeguimientoServiceTests
 
     private static Propuesta Proposal(int id, string market) => new()
     {
-        PropuestaId = id, Mercado = market, Cosabcli = "C001", Tipo = "Compra",
+        PropuestaId = id, Mercado = market, Cosabcli = "C001", Tipo = "Compra",CreadoPorRepresentanteId=7,ResponsableOperacionRepresentanteId=7,
         Instrumento = "ABC", Cantidad = 100, Precio = 12.5m, FechaRegistro = DateTime.UtcNow
     };
     private static PropuestaSeguimientoService Service(params Propuesta[] proposals) =>

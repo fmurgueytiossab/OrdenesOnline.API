@@ -9,6 +9,67 @@ namespace OrdenesOnline.Tests;
 
 public sealed class PropuestaClienteServiceTests
 {
+    [Fact] public async Task DirectClientSubmissionWithoutGroupIsRejectedBeforeSaveOrSignatureSending()
+    {
+        var proposals=new FakePropuestaRepository();var signing=new FakeDocuSignService();
+        var config=MembershipConfiguration.Create();config.Miembros.Clear();
+        var result=await CreateService(proposals,signing,membershipConfiguration:config).Create(7,CreateRequest("BVL"));
+        Assert.Equal(CreatePropuestaClienteStatus.CosabcliForbidden,result.Status);Assert.Equal(CarteraPolicy.GrupoRequerido,result.Advertencia);
+        Assert.Equal(0,proposals.AddCalls);Assert.Equal(0,signing.PrepareCalls);Assert.Equal(0,signing.SendCalls);
+    }
+    [Fact]
+    public async Task RetryReturnsOriginalProposalWithoutPreparingOrSendingAgain()
+    {
+        var proposals = new FakePropuestaRepository(); var signing = new FakeDocuSignService();
+        var service = CreateService(proposals, signing); var id = Guid.NewGuid();
+        var first = CreateRequest("BVL"); first.SolicitudId = id;
+        var created = await service.Create(7, first);
+        proposals.EnvioConfirmado = true;
+        var retry = CreateRequest("01"); retry.SolicitudId = id; retry.RevisionResponsables = "otra-revision";
+        var replay = await service.Create(7, retry);
+        Assert.Equal(created.PropuestaId, replay.PropuestaId); Assert.True(replay.Reutilizada); Assert.True(replay.DocuSignEnviado);
+        Assert.Equal(1, proposals.AddCalls); Assert.Equal(1, signing.SendCalls); Assert.Equal(1, signing.PrepareCalls);
+    }
+
+    [Fact]
+    public async Task RetryAfterFailureFollowingInsertDoesNotCreateOrSendAnotherProposal()
+    {
+        var proposals = new FakePropuestaRepository();
+        var signing = new FakeDocuSignService(() => throw new IOException("Respuesta perdida despues del registro."));
+        var service = CreateService(proposals, signing); var id = Guid.NewGuid();
+        var first = CreateRequest("BVL"); first.SolicitudId = id;
+        await Assert.ThrowsAsync<IOException>(() => service.Create(7, first));
+        var retry = CreateRequest("BVL"); retry.SolicitudId = id;
+        var result = await service.Create(7, retry);
+        Assert.Equal(123, result.PropuestaId); Assert.True(result.Reutilizada); Assert.False(result.DocuSignEnviado);
+        Assert.NotNull(result.Advertencia); Assert.Equal(1, proposals.AddCalls); Assert.Equal(1, signing.PrepareCalls);
+    }
+
+    [Fact]
+    public async Task ConcurrentInsertCollisionReturnsTheWinnerWithoutSendingAgain()
+    {
+        var proposals = new FakePropuestaRepository(); var signing = new FakeDocuSignService();
+        var service = CreateService(proposals, signing); var id = Guid.NewGuid();
+        var first = CreateRequest("BVL"); first.SolicitudId = id; await service.Create(7, first);
+        proposals.SkipNextLookup = true;
+        var retry = CreateRequest("BVL"); retry.SolicitudId = id;
+        var result = await service.Create(7, retry);
+        Assert.True(result.Reutilizada); Assert.Equal(1, proposals.AddCalls); Assert.Equal(1, signing.SendCalls);
+    }
+
+    [Fact]
+    public async Task ReusingRequestWithDifferentOrderRejectsItAndDistinctRequestCanCreateAnEqualOrder()
+    {
+        var proposals = new FakePropuestaRepository(); var signing = new FakeDocuSignService();
+        var service = CreateService(proposals, signing); var id = Guid.NewGuid();
+        var first = CreateRequest("BVL"); first.SolicitudId = id; await service.Create(7, first);
+        var changed = CreateRequest("BVL"); changed.SolicitudId = id; changed.Cantidad = 11;
+        Assert.Equal(CreatePropuestaClienteStatus.SolicitudConflict, (await service.Create(7, changed)).Status);
+        Assert.Equal(1, proposals.AddCalls); Assert.Equal(1, signing.SendCalls);
+        var intentionalNew = CreateRequest("BVL"); intentionalNew.SolicitudId = Guid.NewGuid();
+        Assert.False((await service.Create(7, intentionalNew)).Reutilizada);
+        Assert.Equal(2, proposals.AddCalls); Assert.Equal(2, signing.SendCalls);
+    }
     [Fact]
     public async Task SelectedFormalResponsibleReachesDocuSignWithoutChangingCreatorOrState()
     {
@@ -201,7 +262,8 @@ public sealed class PropuestaClienteServiceTests
         IRepresentanteClientScopeRepository? clientScopeRepository = null,
         string utc = "2026-09-07T15:00:00Z",
         FakeDocuSignRepository? docuSignRepository = null,
-        IPropuestaResponsablesService? responsables = null)
+        IPropuestaResponsablesService? responsables = null,
+        ConfiguracionRepresentantes? membershipConfiguration = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -221,7 +283,9 @@ public sealed class PropuestaClienteServiceTests
             emailService,
             docuSignRepository ?? new FakeDocuSignRepository(),
             actionTokenService,
-            new MarketHoursService(configuration, new FixedTimeProvider(utc)),responsables);
+            new MarketHoursService(configuration, new FixedTimeProvider(utc)),
+            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()),responsables,
+            propuestaRepository as IPropuestaSolicitudRepository);
     }
 
     private static ActionTokenService CreateActionTokenService(
@@ -258,10 +322,14 @@ public sealed class PropuestaClienteServiceTests
         { _beforeSend = beforeSend; _throwOnSend = throwOnSend; }
         public FakeDocuSignService(bool throwOnSend) : this(null, throwOnSend) { }
         public int SendCalls { get; private set; }
+        public int PrepareCalls { get; private set; }
         public string? Body { get; private set; }
         public string? FormalResponsible {get;private set;}
-        public Task<DocuSignPreparacion> PrepareAsync(string code, CancellationToken ct) =>
-            Task.FromResult(new DocuSignPreparacion(Guid.NewGuid(), [new("Cliente", "Cliente", "+51999999999")]));
+        public Task<DocuSignPreparacion> PrepareAsync(string code, CancellationToken ct)
+        {
+            PrepareCalls++;
+            return Task.FromResult(new DocuSignPreparacion(Guid.NewGuid(), [new("Cliente", "Cliente", "+51999999999")]));
+        }
         public Task<DocuSignEnvio> SendAsync(Propuesta p, PropuestaClienteCreateRequest request, DocuSignPreparacion plan, CancellationToken ct)
         {
             _beforeSend?.Invoke(); SendCalls++;
@@ -271,13 +339,24 @@ public sealed class PropuestaClienteServiceTests
         }
     }
 
-    private sealed class FakePropuestaRepository : IPropuestaRepository
+    private sealed class FakePropuestaRepository : IPropuestaRepository, IPropuestaSolicitudRepository
     {
+        public bool EnvioConfirmado { get; set; }
+        public bool SkipNextLookup { get; set; }
+        public Task<PropuestaSolicitud?> FindAsync(int actorId, Guid solicitudId, CancellationToken ct)
+        {
+            if (SkipNextLookup) {SkipNextLookup = false; return Task.FromResult<PropuestaSolicitud?>(null);}
+            return Task.FromResult(SavedProposal?.CreadoPorRepresentanteId == actorId && SavedProposal.SolicitudId == solicitudId
+                ? new PropuestaSolicitud(SavedProposal.PropuestaId, SavedProposal.SolicitudHuella!, null, EnvioConfirmado) : null);
+        }
         public int AddCalls { get; private set; }
         public Propuesta? SavedProposal { get; private set; }
 
         public Task AddAsync(Propuesta propuesta, CancellationToken cancellationToken = default)
         {
+            if (propuesta.SolicitudId.HasValue && SavedProposal?.SolicitudId == propuesta.SolicitudId
+                && SavedProposal.CreadoPorRepresentanteId == propuesta.CreadoPorRepresentanteId)
+                throw new PropuestaSolicitudDuplicadaException(new Exception("Colision simulada de indice unico."));
             AddCalls++;
             propuesta.PropuestaId = 123;
             SavedProposal = propuesta;

@@ -16,6 +16,54 @@ namespace OrdenesOnline.Tests;
 
 public sealed class RepresentantesPersistenceTests
 {
+    [LocalDbFact] public async Task RemovingMembershipBlocksOwnPortfolioCreationAndAdminDoesNotBypassTheDatabaseScope()
+    {
+        await WithDatabase(async connection=>
+        {
+            await Execute(connection,await DatabaseTestScripts.ReadCreate());await Setup(connection);
+            await using var db=Context(connection);
+            await using var source=new OpersabDbContext(new DbContextOptionsBuilder<OpersabDbContext>().UseSqlServer(connection.ConnectionString).Options);
+            var store=new RepresentantesConfiguracionRepository(db,TimeProvider.System);
+            var scope=new RepresentanteClientScopeRepository(db,source,store,Settings());
+            Assert.True((await scope.GetAsync(3)).PuedeCrear("000103"));
+            await Execute(connection,"UPDATE dbo.UserRepresentante SET EsAdmin=1 WHERE RepresentanteId=3; UPDATE dbo.GrupoRepresentanteMiembro SET Activo=0 WHERE RepresentanteId=3;");
+            var readOnly=await scope.GetAsync(3);Assert.Contains("000103",readOnly.Cosabcli);Assert.False(readOnly.PuedeCrear("000103"));
+            var responsibilities=new RepresentantesConfiguracionService(store,new OpersabRepresentantesRepository(source),new PropuestaRepository(db),Settings(),TimeProvider.System);
+            var choices=await responsibilities.GetAsync(3,"000103","ACCION",default);
+            Assert.Equal(CarteraPolicy.GrupoRequerido,Assert.Single(choices.Titulares).Error);
+            await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>responsibilities.SaveAsync(3,NewProposal(),new(3,2,5,"Inmediata",choices.Revision),default));
+            Assert.Equal("0",await Scalar(connection,"SELECT COUNT(*) FROM dbo.Propuesta"));
+            await Execute(connection,"UPDATE dbo.GrupoRepresentanteMiembro SET Activo=1 WHERE RepresentanteId=3;");
+            Assert.True((await scope.GetAsync(3)).PuedeCrear("000103"));
+        });
+    }
+    [LocalDbFact] public async Task ExecutionNameIsRemovedAndTrackingReadsTheAssignedAccountName()
+    {
+        await WithDatabase(async connection=>
+        {
+            await Execute(connection,await DatabaseTestScripts.ReadCreate());await Setup(connection);
+            await Execute(connection,"""
+                INSERT dbo.Propuesta(Fecha_Registro,Nombre_Operador,Correo_Corporativo,Cosabcli,Tipo,Instrumento,Tipo_Orden,Cantidad,Vigencia,Mercado,Estado,
+                 CreadoPorRepresentanteId,TitularRepresentanteId,ResponsableOrdenRepresentanteId,ResponsableOperacionRepresentanteId,ReglaOrdenId,ReglaOperacionId,TipoRenta,ModalidadReferencia)
+                VALUES(SYSUTCDATETIME(),'Persona 2','persona2@seminariosab.com.pe','000103','Compra','ACCION','Mercado',10,'Hoy','BVL','Pendiente',4,3,2,5,1,2,'RV','Inmediata');
+                ALTER TABLE dbo.Propuesta ADD NombreResponsableOperacion nvarchar(100) NULL;
+                EXEC(N'UPDATE dbo.Propuesta SET NombreResponsableOperacion=N''Nombre antiguo'';');
+                DECLARE @check nvarchar(max)=(SELECT definition FROM sys.check_constraints WHERE object_id=OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos'));
+                ALTER TABLE dbo.Propuesta DROP CONSTRAINT CK_Propuesta_ResponsablesCompletos;
+                EXEC(N'ALTER TABLE dbo.Propuesta ADD CONSTRAINT CK_Propuesta_ResponsablesCompletos CHECK ('+@check+N' AND NombreResponsableOperacion IS NOT NULL);');
+                """);
+            var script=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"Database","Update 20261109 Representantes.sql"));
+            await Execute(connection,script);await Execute(connection,script);
+            Assert.Equal("0",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.Propuesta') AND name='NombreResponsableOperacion'"));
+            Assert.Equal("1",await Scalar(connection,"SELECT COUNT(*) FROM dbo.Propuesta WHERE CreadoPorRepresentanteId=4 AND TitularRepresentanteId=3 AND ResponsableOperacionRepresentanteId=5 AND Estado='Pendiente'"));
+            await using var db=Context(connection);
+            var tracking=new PropuestaSeguimientoService(new PropuestaSeguimientoRepository(db,new FakeRepresentanteClientScopeRepository(clientCodes:["000103"])));
+            Assert.Equal("Persona 5",Assert.Single((await tracking.Get(4,1,20)).Page!.Items).NombreResponsableOperacion);
+            await Execute(connection,"UPDATE dbo.UserRepresentante SET Nombre='Ejecutor actualizado',Activo=0 WHERE RepresentanteId=5;");
+            Assert.Equal("Ejecutor actualizado",Assert.Single((await tracking.Get(4,1,20)).Page!.Items).NombreResponsableOperacion);
+            Assert.Equal("1",await Scalar(connection,"SELECT COUNT(*) FROM sys.check_constraints WHERE name='CK_Propuesta_ResponsablesCompletos' AND is_disabled=0 AND is_not_trusted=0 AND definition NOT LIKE '%NombreResponsableOperacion%'"));
+        });
+    }
     [LocalDbFact] public async Task RemovingExecutionEmailHandlesThePreviousCheckAndPreservesProposalHistory()
     {
         await WithDatabase(async connection=>
@@ -24,6 +72,7 @@ public sealed class RepresentantesPersistenceTests
             await DatabaseTestScripts.InsertProposal(connection,1);
             await Execute(connection,"""
                 ALTER TABLE dbo.Propuesta ADD CorreoResponsableOperacion varchar(100) NULL;
+                ALTER TABLE dbo.Propuesta ADD NombreResponsableOperacion nvarchar(100) NULL;
                 DECLARE @check nvarchar(max)=(SELECT definition FROM sys.check_constraints WHERE object_id=OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos'));
                 ALTER TABLE dbo.Propuesta DROP CONSTRAINT CK_Propuesta_ResponsablesCompletos;
                 EXEC(N'ALTER TABLE dbo.Propuesta ADD CONSTRAINT CK_Propuesta_ResponsablesCompletos CHECK ('+@check+N' AND ((TitularRepresentanteId IS NULL AND CorreoResponsableOperacion IS NULL) OR (TitularRepresentanteId IS NOT NULL AND CorreoResponsableOperacion IS NOT NULL)));');
@@ -31,6 +80,7 @@ public sealed class RepresentantesPersistenceTests
             var update=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"Database","Update 20261109 Representantes.sql"));
             await Execute(connection,update);await Execute(connection,update);
             Assert.Equal("0",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.Propuesta') AND name='CorreoResponsableOperacion'"));
+            Assert.Equal("0",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.Propuesta') AND name='NombreResponsableOperacion'"));
             Assert.Equal("1",await Scalar(connection,"SELECT COUNT(*) FROM sys.check_constraints WHERE object_id=OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos') AND is_disabled=0 AND is_not_trusted=0 AND definition NOT LIKE '%CorreoResponsableOperacion%'"));
             Assert.Equal("1",await Scalar(connection,"SELECT COUNT(*) FROM dbo.Propuesta WHERE PropuestaId=1 AND Nombre_Operador='Prueba' AND estado='Pendiente'"));
             await using var db=Context(connection);
@@ -52,6 +102,7 @@ public sealed class RepresentantesPersistenceTests
                 ALTER TABLE dbo.RepresentantePerfilRenta ADD HabilitadoEjecutar bit NULL,VersionFila rowversion NOT NULL;
                 ALTER TABLE dbo.ReglaResponsable ADD VersionFila rowversion NOT NULL;
                 ALTER TABLE dbo.RepresentanteAusencia ADD VersionFila rowversion NOT NULL;
+                ALTER TABLE dbo.RepresentanteAusencia DROP COLUMN Detalle;
                 """);
             var update=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"Database","Update 20261109 Representantes.sql"));
             await Execute(connection,update);await Execute(connection,update);
@@ -59,6 +110,7 @@ public sealed class RepresentantesPersistenceTests
             Assert.Equal(password,await Scalar(connection,"SELECT CONVERT(varchar(max),Password,2) FROM dbo.UserRepresentante WHERE RepresentanteId=1"));
             Assert.Equal("0",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id IN(OBJECT_ID('dbo.UserRepresentante'),OBJECT_ID('dbo.RepresentanteGestor'),OBJECT_ID('dbo.GrupoRepresentante'),OBJECT_ID('dbo.GrupoRepresentanteMiembro'),OBJECT_ID('dbo.RepresentantePerfilRenta'),OBJECT_ID('dbo.ReglaResponsable'),OBJECT_ID('dbo.RepresentanteAusencia')) AND name IN('VersionFila','PuedeCrearPropuestas','PuedeCrearPropuesta','PuedeMarcarIngresado','HabilitadoEjecutar','EsAdministradorRepresentantes')"));
             Assert.Equal("2",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id IN(OBJECT_ID('dbo.PropuestaDocuSign'),OBJECT_ID('dbo.PropuestaDocuSignFirmante')) AND name='VersionFila'"));
+            Assert.Equal("1",await Scalar(connection,"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.RepresentanteAusencia') AND name='Detalle' AND is_nullable=1 AND max_length=1000"));
             await using var db=Context(connection);
             var config=await new RepresentantesConfiguracionRepository(db,TimeProvider.System).ReadAsync(default);
             Assert.True(config.Usuarios.Single(x=>x.RepresentanteId==1).EsAdmin);

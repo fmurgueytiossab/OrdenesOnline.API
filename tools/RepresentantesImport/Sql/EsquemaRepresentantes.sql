@@ -119,6 +119,8 @@ BEGIN TRY
   CONSTRAINT FK_Ausencia_Motivo FOREIGN KEY(MotivoAusenciaId) REFERENCES dbo.MotivoAusencia(MotivoAusenciaId),
   CONSTRAINT FK_Ausencia_Actor FOREIGN KEY(ModificadoPorId) REFERENCES dbo.UserRepresentante(RepresentanteId)
  );
+ IF COL_LENGTH('dbo.RepresentanteAusencia','Detalle') IS NULL
+  ALTER TABLE dbo.RepresentanteAusencia ADD Detalle nvarchar(500) NULL;
  -- No hay auditoria administrativa equivalente en el esquema/API inspeccionados.
  IF OBJECT_ID('dbo.RepresentanteConfiguracionAuditoria','U') IS NULL
  CREATE TABLE dbo.RepresentanteConfiguracionAuditoria(
@@ -173,6 +175,22 @@ BEGIN TRY
  WHERE NOT EXISTS(SELECT 1 FROM dbo.MotivoAusencia m WITH(UPDLOCK,HOLDLOCK) WHERE m.Codigo=s.Codigo);
 
  IF COL_LENGTH('dbo.Propuesta','CreadoPorRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD CreadoPorRepresentanteId int NULL;
+-- Un reintento conserva su solicitud; las propuestas historicas permanecen sin identificador.
+IF COL_LENGTH('dbo.Propuesta','SolicitudId') IS NULL
+ ALTER TABLE dbo.Propuesta ADD SolicitudId uniqueidentifier NULL;
+IF COL_LENGTH('dbo.Propuesta','SolicitudHuella') IS NULL
+ ALTER TABLE dbo.Propuesta ADD SolicitudHuella char(64) NULL;
+IF EXISTS(SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('dbo.Propuesta')
+ AND (name='SolicitudId' AND (TYPE_NAME(user_type_id)<>'uniqueidentifier' OR is_nullable=0)
+   OR name='SolicitudHuella' AND (TYPE_NAME(user_type_id)<>'char' OR max_length<>64 OR is_nullable=0)))
+ THROW 51300,'Las columnas de solicitud tienen una definicion incompatible.',1;
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.Propuesta') AND name='UX_Propuesta_Solicitud')
+ EXEC(N'CREATE UNIQUE INDEX UX_Propuesta_Solicitud ON dbo.Propuesta(CreadoPorRepresentanteId,SolicitudId) WHERE SolicitudId IS NOT NULL;');
+IF OBJECT_ID('dbo.CK_Propuesta_Solicitud','C') IS NULL
+ EXEC(N'ALTER TABLE dbo.Propuesta WITH CHECK ADD CONSTRAINT CK_Propuesta_Solicitud CHECK
+ ((SolicitudId IS NULL AND SolicitudHuella IS NULL) OR
+  (SolicitudId IS NOT NULL AND SolicitudId<>''00000000-0000-0000-0000-000000000000'' AND CreadoPorRepresentanteId IS NOT NULL AND SolicitudHuella IS NOT NULL));');
+
  IF COL_LENGTH('dbo.Propuesta','TitularRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD TitularRepresentanteId int NULL;
  IF COL_LENGTH('dbo.Propuesta','ResponsableOrdenRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD ResponsableOrdenRepresentanteId int NULL;
  IF COL_LENGTH('dbo.Propuesta','ResponsableOperacionRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD ResponsableOperacionRepresentanteId int NULL;
@@ -180,13 +198,19 @@ BEGIN TRY
  IF COL_LENGTH('dbo.Propuesta','ReglaOperacionId') IS NULL ALTER TABLE dbo.Propuesta ADD ReglaOperacionId int NULL;
  IF COL_LENGTH('dbo.Propuesta','TipoRenta') IS NULL ALTER TABLE dbo.Propuesta ADD TipoRenta char(2) NULL;
  IF COL_LENGTH('dbo.Propuesta','ModalidadReferencia') IS NULL ALTER TABLE dbo.Propuesta ADD ModalidadReferencia varchar(9) NULL;
- IF COL_LENGTH('dbo.Propuesta','NombreResponsableOperacion') IS NULL ALTER TABLE dbo.Propuesta ADD NombreResponsableOperacion nvarchar(100) NULL;
  -- Retirar el correo duplicado de ejecucion en instalaciones anteriores.
  IF COL_LENGTH('dbo.Propuesta','CorreoResponsableOperacion') IS NOT NULL
  BEGIN
   IF OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos','C') IS NOT NULL
    ALTER TABLE dbo.Propuesta DROP CONSTRAINT CK_Propuesta_ResponsablesCompletos;
   ALTER TABLE dbo.Propuesta DROP COLUMN CorreoResponsableOperacion;
+ END;
+ -- El ejecutor se identifica por ResponsableOperacionRepresentanteId; el nombre se consulta en UserRepresentante.
+ IF COL_LENGTH('dbo.Propuesta','NombreResponsableOperacion') IS NOT NULL
+ BEGIN
+  IF OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos','C') IS NOT NULL
+   ALTER TABLE dbo.Propuesta DROP CONSTRAINT CK_Propuesta_ResponsablesCompletos;
+  ALTER TABLE dbo.Propuesta DROP COLUMN NombreResponsableOperacion;
  END;
  IF COL_LENGTH('dbo.Propuesta','IngresadoPorRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD IngresadoPorRepresentanteId int NULL;
  IF COL_LENGTH('dbo.Propuesta','FechaIngresoUtc') IS NULL ALTER TABLE dbo.Propuesta ADD FechaIngresoUtc datetime2(3) NULL;
@@ -208,13 +232,12 @@ BEGIN TRY
  EXEC(N'ALTER TABLE dbo.Propuesta ADD CONSTRAINT CK_Propuesta_ReferenciaRenta CHECK
   ((TipoRenta IS NULL OR TipoRenta IN (''RV'',''RF'')) AND (ModalidadReferencia IS NULL OR ModalidadReferencia IN (''Inmediata'',''Manual'')));');
  IF OBJECT_ID('dbo.CK_Propuesta_ResponsablesCompletos','C') IS NULL
- EXEC(N'ALTER TABLE dbo.Propuesta ADD CONSTRAINT CK_Propuesta_ResponsablesCompletos CHECK
+ EXEC(N'ALTER TABLE dbo.Propuesta WITH CHECK ADD CONSTRAINT CK_Propuesta_ResponsablesCompletos CHECK
  ((TitularRepresentanteId IS NULL AND ResponsableOrdenRepresentanteId IS NULL AND ResponsableOperacionRepresentanteId IS NULL
-   AND ReglaOrdenId IS NULL AND ReglaOperacionId IS NULL AND TipoRenta IS NULL AND ModalidadReferencia IS NULL
-   AND NombreResponsableOperacion IS NULL)
+   AND ReglaOrdenId IS NULL AND ReglaOperacionId IS NULL AND TipoRenta IS NULL AND ModalidadReferencia IS NULL)
   OR (CreadoPorRepresentanteId IS NOT NULL AND TitularRepresentanteId IS NOT NULL AND ResponsableOrdenRepresentanteId IS NOT NULL
    AND ResponsableOperacionRepresentanteId IS NOT NULL AND ReglaOrdenId IS NOT NULL AND ReglaOperacionId IS NOT NULL
-   AND TipoRenta IS NOT NULL AND ModalidadReferencia IS NOT NULL AND NombreResponsableOperacion IS NOT NULL));');
+   AND TipoRenta IS NOT NULL AND ModalidadReferencia IS NOT NULL));');
  EXEC(N'CREATE OR ALTER TRIGGER dbo.TR_GrupoRepresentante_SinCiclos ON dbo.GrupoRepresentante AFTER INSERT,UPDATE AS
  BEGIN
   SET NOCOUNT ON;

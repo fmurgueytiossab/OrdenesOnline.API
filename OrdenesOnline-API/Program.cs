@@ -58,6 +58,9 @@ builder.Services.AddScoped<IAuthorizationHandler,RepresentantesAdminHandler>();
 builder.Services.AddScoped<IRepresentantesConfiguracionRepository,RepresentantesConfiguracionRepository>();
 builder.Services.AddScoped<IOpersabRepresentantesRepository,OpersabRepresentantesRepository>();
 builder.Services.AddScoped<RepresentantesConfiguracionService>();
+builder.Services.AddScoped<RepresentanteAusenciasService>();
+builder.Services.AddScoped<GruposRepresentantesService>();
+builder.Services.AddScoped<ReglasResponsablesAdministracionService>();
 builder.Services.AddScoped<IPropuestaResponsablesService>(sp=>sp.GetRequiredService<RepresentantesConfiguracionService>());
 
 builder.Services.AddCors(options =>
@@ -127,6 +130,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddScoped<IPropuestaRepository, PropuestaRepository>();
+builder.Services.AddScoped<IPropuestaSolicitudRepository, PropuestaSolicitudRepository>();
 builder.Services.AddScoped<PropuestaService>();
 builder.Services.AddScoped<PropuestaClienteService>();
 builder.Services.AddSingleton<DocuSignOptions>();

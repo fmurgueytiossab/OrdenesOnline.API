@@ -10,6 +10,7 @@ namespace OrdenesOnline.Tools.Import;
 
 public sealed class ImportResolutions
 {
+    public List<AdministradorInicial> AdministradoresIniciales {get;set;}=[];
     public Dictionary<string,string> Aliases {get;set;}=[]; // nombre exacto del Excel -> codper confirmado
     public Dictionary<int,string?> CorporateEmails {get;set;}=[];
     public HashSet<int> ConfirmedLeadingZeroRows {get;set;}=[];

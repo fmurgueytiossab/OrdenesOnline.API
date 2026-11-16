@@ -19,7 +19,8 @@ public sealed record PropuestaSeguimientoItem(
     int? CreadoPorRepresentanteId = null, int? TitularRepresentanteId = null,
     int? ResponsableOrdenRepresentanteId = null, int? ResponsableOperacionRepresentanteId = null,
     string? NombreResponsableOrden = null, string? NombreResponsableOperacion = null,
-    string? ModalidadReferencia = null, string? TipoRenta = null);
+    string? ModalidadReferencia = null, string? TipoRenta = null,
+    int? IngresadoPorRepresentanteId = null,string? NombreIngresadoPor = null,DateTime? FechaIngresoUtc = null);
 
 public sealed record PropuestaSeguimientoPage(
     IReadOnlyList<PropuestaSeguimientoItem> Items,

@@ -79,7 +79,7 @@ public sealed class RepresentantesConfiguracionRepository(AppDbContext db, TimeP
             case "ausencia":
                 var a=c.Id==0?null:await db.AusenciasRepresentante.FindAsync([c.Id],ct);
                 old=before.Ausencias.SingleOrDefault(x=>x.AusenciaId==c.Id);
-                if(a is null){a=new(){RepresentanteId=c.RepresentanteId,MotivoAusenciaId=c.MotivoAusenciaId,DesdeUtc=c.Desde!.Value.UtcDateTime,HastaUtc=c.Hasta!.Value.UtcDateTime};db.Add(a);}
+                if(a is null){a=new(){RepresentanteId=c.RepresentanteId,MotivoAusenciaId=c.MotivoAusenciaId,Detalle=c.Detalle,DesdeUtc=c.Desde!.Value.UtcDateTime,HastaUtc=c.Hasta!.Value.UtcDateTime};db.Add(a);}
                 else a.Cancelada=true;Stamp(a);updated=a;break;
             case "usuario":
                 var u=await db.Representantes.FindAsync([c.RepresentanteId],ct)??throw new RepresentantesBusinessException("Usuario inexistente.",404);

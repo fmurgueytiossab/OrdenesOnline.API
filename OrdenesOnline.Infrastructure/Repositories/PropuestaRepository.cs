@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 using OrdenesOnline.Infrastructure.Persistence;
@@ -20,7 +21,13 @@ public sealed class PropuestaRepository : IPropuestaRepository
     public async Task AddAsync(Propuesta propuesta, CancellationToken cancellationToken = default)
     {
         await _context.Propuestas.AddAsync(propuesta, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
+        try { await _context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException ex) when (propuesta.SolicitudId.HasValue && ex.InnerException is SqlException sql
+            && (sql.Number is 2601 or 2627) && sql.Message.Contains("UX_Propuesta_Solicitud", StringComparison.Ordinal))
+        {
+            _context.Entry(propuesta).State = EntityState.Detached;
+            throw new PropuestaSolicitudDuplicadaException(ex);
+        }
     }
 
     public async Task UpdateAsync(Propuesta propuesta, CancellationToken cancellationToken = default)

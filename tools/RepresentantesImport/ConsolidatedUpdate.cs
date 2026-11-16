@@ -4,13 +4,17 @@ using System.Security.Cryptography;
 
 namespace OrdenesOnline.Tools.Import;
 
+public sealed record AdministradorInicial(string Nombre,string Dni,string Correo);
+
 public static class ConsolidatedUpdate
 {
-    public static string Generate(string folder,ImportReport report,string server,string database,string sourceDatabase,int? actor,string? firstAdministratorDni)
+    public static string Generate(string folder,ImportReport report,string server,string database,string sourceDatabase,int? actor,string? firstAdministratorDni,
+        IReadOnlyList<AdministradorInicial>? administrators=null)
     {
         if(report.Rows.Any(x=>!x.Excluded&&x.Issues.Count>0))throw new InvalidOperationException("Hay pendientes no declarados; no se genera un Update aplicable.");
         var payload=new {
             report.Fingerprint,report.GeneratedAtUtc,
+            AdministradoresIniciales=administrators??[],
             Personas=report.Rows.Select(p=>new {
                 Fila=p.Row,CodigoTrabajador=p.Code,DocumentoExcel=p.OriginalDocument,Dni=p.Document,NombreExcel=p.OriginalName,
                 Nombre=p.Name,Correo=p.Excluded?null:p.Email,CorreoOrigen=p.SourceEmail,
@@ -33,14 +37,16 @@ public static class ConsolidatedUpdate
         var mutations=File.ReadAllText(Path.Combine(folder,"AplicarCarga.sql"));
         var load=File.ReadAllText(Path.Combine(folder,"RevisarCarga.sql")).Replace("/*__APLICAR_CARGA__*/",Sql(mutations));
         var header="""
-            /* OrdenesOnline.API - UPDATE integral de la base existente.
+            /* OrdenesOnline.API - UPDATE integral de la base existente o creada con el Create.
                Unico archivo necesario en SSMS para esquema + carga + Master + grupos + reglas.
+               Incluye solicitudes de envio sin duplicados y retirada de NombreResponsableOperacion.
                Seleccione la base indicada. Aplicar=0 SOLO REVISA; Aplicar=1 aplica una transaccion.
                No requiere SQLCMD, Excel instalado, PowerShell, archivos JSON ni scripts auxiliares.
                El lote es una instantanea del Excel conciliado; revalida sus identidades contra OPERSAB.
                Los datos faltantes de las personas excluidas permanecen NULL en preparacion.
                ConservarCarterasFueraExcel mantiene las asignaciones legadas de usuarios fuera del lote.
-               DniPrimerAdministrador permite provisionar SOLO al primer administrador explicitamente indicado.
+               AdministradoresIniciales contiene exclusivamente las cuentas administrativas explicitamente solicitadas.
+               DniPrimerAdministrador identifica al actor del primer arranque; no depende de IDs anteriores.
                Para una base vacia, ejecutar primero CREATE; restaurar las claves de cifrado antes de altas.
             */
             SET NOCOUNT ON;

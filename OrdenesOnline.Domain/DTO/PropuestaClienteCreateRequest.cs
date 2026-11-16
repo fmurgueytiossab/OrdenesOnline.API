@@ -4,6 +4,7 @@ namespace OrdenesOnline.Domain.DTO;
 
 public sealed class PropuestaClienteCreateRequest : IValidatableObject
 {
+    public Guid? SolicitudId { get; set; }
     public int? TitularRepresentanteId { get; set; }
     public int? ResponsableOrdenRepresentanteId { get; set; }
     public int? ResponsableOperacionRepresentanteId { get; set; }
@@ -46,6 +47,8 @@ public sealed class PropuestaClienteCreateRequest : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        if (SolicitudId == Guid.Empty)
+            yield return new ValidationResult("El identificador de solicitud no puede estar vacio.", [nameof(SolicitudId)]);
         if (!TryGetCanonicalMarket(Mercado, out _))
         {
             yield return new ValidationResult(

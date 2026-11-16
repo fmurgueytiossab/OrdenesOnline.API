@@ -91,6 +91,8 @@ public sealed class PropuestaClienteController : ControllerBase
 
     [HttpPost]
     [ProducesResponseType<CreatePropuestaClienteResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<CreatePropuestaClienteResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
@@ -110,6 +112,10 @@ public sealed class PropuestaClienteController : ControllerBase
 
         return result.Status switch
         {
+            CreatePropuestaClienteStatus.SolicitudConflict => Problem(
+                title: "Esta solicitud ya fue utilizada con otros datos.",
+                detail: "Revise la propuesta original antes de crear una orden distinta.",
+                statusCode: StatusCodes.Status409Conflict),
             CreatePropuestaClienteStatus.InvalidSigners => Problem(
                 title: "No se puede enviar la propuesta para firma.", detail: result.Advertencia,
                 statusCode: StatusCodes.Status400BadRequest),
@@ -120,24 +126,27 @@ public sealed class PropuestaClienteController : ControllerBase
                 title: "El usuario autenticado ya no existe.",
                 statusCode: StatusCodes.Status401Unauthorized),
             CreatePropuestaClienteStatus.CosabcliForbidden => Problem(
-                title: "El usuario no tiene acceso al código de cliente indicado.",
+                title: result.Advertencia ?? "El usuario no tiene permiso operativo para crear propuestas para este cliente.",
                 statusCode: StatusCodes.Status403Forbidden),
             CreatePropuestaClienteStatus.InvalidMarket => Problem(
                 title: "El mercado indicado no es válido.",
                 detail: "Los valores permitidos son BVL, Canaccord y Euroclear.",
                 statusCode: StatusCodes.Status400BadRequest),
             _ => StatusCode(
-                StatusCodes.Status201Created,
+                result.Reutilizada ? StatusCodes.Status200OK : StatusCodes.Status201Created,
                 new CreatePropuestaClienteResponse(
                     true,
                     result.PropuestaId!.Value,
                     false,
-                    result.DocuSignEnviado
+                    result.Reutilizada
+                        ? $"La propuesta #{result.PropuestaId} ya estaba registrada. No se genero otra propuesta."
+                        : result.DocuSignEnviado
                         ? "Propuesta creada y envio aceptado por DocuSign para firma por WhatsApp."
                         : "La propuesta fue guardada correctamente.",
                     result.Advertencia,
                     result.EnvelopeId,
-                    result.DocuSignEnviado))
+                    result.DocuSignEnviado,
+                    result.Reutilizada))
         };
     }
 
@@ -215,7 +224,8 @@ public sealed record CreatePropuestaClienteResponse(
     string Message,
     string? Warning,
     Guid? EnvelopeId = null,
-    bool DocuSignEnviado = false);
+    bool DocuSignEnviado = false,
+    bool Reutilizada = false);
 
 public sealed record PropuestaClienteReviewResponse(
     int PropuestaId,

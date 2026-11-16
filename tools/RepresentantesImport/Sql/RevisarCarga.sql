@@ -1,4 +1,15 @@
 SET NOCOUNT ON;
+CREATE TABLE #Admins(Orden int PRIMARY KEY,Nombre nvarchar(1000),Dni varchar(100),Correo nvarchar(1000),Id int NULL,Crear bit NOT NULL DEFAULT(0));
+INSERT #Admins(Orden,Nombre,Dni,Correo)
+ SELECT CONVERT(int,j.[key]),a.Nombre,a.Dni,a.Correo FROM OPENJSON(@Lote,'$.AdministradoresIniciales') j
+ CROSS APPLY OPENJSON(j.value) WITH(Nombre nvarchar(1000),Dni varchar(100),Correo nvarchar(1000)) a;
+IF EXISTS(SELECT 1 FROM #Admins WHERE NULLIF(LTRIM(RTRIM(Nombre)),N'') IS NULL OR LEN(Nombre)>100
+ OR Dni IS NULL OR LEN(Dni)<>8 OR Dni LIKE '%[^0-9]%' OR Correo IS NULL OR LEN(Correo)>100
+ OR Correo<>LTRIM(RTRIM(Correo)) OR Correo LIKE N'% %' OR Correo NOT LIKE N'_%@seminariosab.com.pe'
+ OR LEN(Correo)-LEN(REPLACE(Correo,N'@',N''))<>1)
+ OR EXISTS(SELECT Dni FROM #Admins GROUP BY Dni HAVING COUNT(*)>1)
+ OR EXISTS(SELECT LOWER(Correo) FROM #Admins GROUP BY LOWER(Correo) HAVING COUNT(*)>1)
+ THROW 51226,'Administradores iniciales invalidos o duplicados; revisar DNI y correo corporativo.',1;
 CREATE TABLE #P(Fila int PRIMARY KEY,Codigo varchar(100),DocumentoExcel varchar(100),Dni varchar(100),NombreExcel nvarchar(1000),Nombre nvarchar(1000),Correo nvarchar(1000),CorreoOrigen nvarchar(1000),CorreoAnterior nvarchar(1000),CorregirCorreo bit,Excluida bit,Motivo nvarchar(300),PendingData nvarchar(max),ConfirmarCero bit,SinCartera bit,Oficina nvarchar(100),Grupo nvarchar(100),Master bit,EsExterno bit,AsesorRv bit,AsesorRf bit,OperadorRv bit,OperadorRf bit,Gestores nvarchar(max),Reglas nvarchar(max));
 INSERT #P SELECT * FROM OPENJSON(@Lote,'$.Personas') WITH(
  Fila int,Codigo varchar(100) '$.CodigoTrabajador',DocumentoExcel varchar(100),Dni varchar(100),NombreExcel nvarchar(1000),Nombre nvarchar(1000),Correo nvarchar(1000),CorreoOrigen nvarchar(1000),CorreoAnterior nvarchar(1000),CorregirCorreo bit,Excluida bit,Motivo nvarchar(300),PendingData nvarchar(max) AS JSON,ConfirmarCero bit,SinCartera bit,Oficina nvarchar(100),Grupo nvarchar(100),Master bit,EsExterno bit,AsesorRv bit,AsesorRf bit,OperadorRv bit,OperadorRf bit,Gestores nvarchar(max) AS JSON,Reglas nvarchar(max) AS JSON);
@@ -126,16 +137,26 @@ BEGIN
  THROW 51215,@errorIdentidad,1;
 END;
 DECLARE @ActorInicial bit=0,@DniActor varchar(8)=NULL;
+-- Las cuentas administrativas son adicionales al Excel y nunca se concilian solo por nombre.
+IF EXISTS(SELECT 1 FROM #Admins a JOIN #U u ON u.Dni=a.Dni OR LOWER(u.Correo)=LOWER(a.Correo)
+ WHERE u.Dni<>a.Dni OR LOWER(u.Correo)<>LOWER(a.Correo) OR u.Activo=0)
+ OR EXISTS(SELECT 1 FROM #Admins a JOIN #P p ON p.Dni=a.Dni OR LOWER(p.Correo)=LOWER(a.Correo)
+ WHERE p.Dni<>a.Dni OR LOWER(p.Correo)<>LOWER(a.Correo) OR p.Excluida=1)
+ THROW 51227,'DNI/correo o estado incompatible con los administradores solicitados. No se fusionan ni reemplazan cuentas.',1;
+UPDATE a SET Id=u.Id FROM #Admins a JOIN #U u ON u.Dni=a.Dni AND LOWER(u.Correo)=LOWER(a.Correo);
+UPDATE a SET Crear=1 FROM #Admins a WHERE a.Id IS NULL AND NOT EXISTS(SELECT 1 FROM #P p WHERE p.Excluida=0 AND p.Dni=a.Dni);
+IF @Actor IS NULL SELECT @Actor=Id FROM #U WHERE Dni=@PrimerDni AND Activo=1;
 IF @Actor IS NOT NULL
 BEGIN
- IF NOT EXISTS(SELECT 1 FROM #U WHERE Id=@Actor AND Activo=1) THROW 51216,'Actor inexistente/inactivo. Para una base nueva indique Actor=NULL y el DNI del primer administrador del lote.',1;
+ IF NOT EXISTS(SELECT 1 FROM #U WHERE Id=@Actor AND Activo=1) THROW 51216,'Actor inexistente/inactivo. Para una base nueva indique Actor=NULL y el DNI del primer administrador.',1;
  SELECT @DniActor=Dni FROM #U WHERE Id=@Actor;
 END
 ELSE SET @DniActor=@PrimerDni;
 IF NOT EXISTS(SELECT 1 FROM #U WHERE Id=@Actor AND Activo=1 AND Admin=1)
 BEGIN
  IF EXISTS(SELECT 1 FROM #U WHERE Activo=1 AND Admin=1) OR @PrimerDni IS NULL OR @DniActor<>@PrimerDni
-  OR (NOT EXISTS(SELECT 1 FROM #U WHERE Dni=@PrimerDni AND Activo=1) AND NOT EXISTS(SELECT 1 FROM #P WHERE Excluida=0 AND Dni=@PrimerDni))
+  OR (NOT EXISTS(SELECT 1 FROM #U WHERE Dni=@PrimerDni AND Activo=1) AND NOT EXISTS(SELECT 1 FROM #P WHERE Excluida=0 AND Dni=@PrimerDni)
+      AND NOT EXISTS(SELECT 1 FROM #Admins WHERE Dni=@PrimerDni))
   THROW 51217,'Actor sin permiso administrativo. El primer administrador requiere DNI explicito y ausencia de otro administrador activo.',1;
  SET @ActorInicial=1;
 END;
@@ -182,6 +203,10 @@ IF EXISTS(SELECT 1 FROM #R r JOIN #CR c ON c.Id=r.ReglaId WHERE r.Diferida=1 OR 
  THROW 51222,'Una regla existente es incompatible o debe quedar pendiente; no se recortan listas ni se sobrescriben reglas.',1;
 
 -- Previsualizacion estricta: no escribe ni consume identidades de las tablas permanentes.
+SELECT a.Nombre,a.Dni,a.Correo,a.Id RepresentanteId,
+ CASE WHEN a.Crear=1 THEN 'ALTA_ADMINISTRADOR' WHEN u.Admin=1 THEN 'YA_ES_ADMINISTRADOR'
+ WHEN u.Id IS NOT NULL THEN 'ACTIVAR_ESADMIN' ELSE 'ALTA_EN_LOTE_Y_ESADMIN' END Resultado
+ FROM #Admins a LEFT JOIN #U u ON u.Id=a.Id ORDER BY a.Orden;
 SELECT CASE WHEN @Aplicar=1 THEN 'APLICAR' ELSE 'REVISION_SIN_CAMBIOS' END Modo,JSON_VALUE(@Lote,'$.Fingerprint') Huella,
  (SELECT COUNT(*) FROM #Mapa) PersonasIncluidas,(SELECT COUNT(*) FROM #Mapa WHERE Nuevo=1) Altas,
  (SELECT COUNT(*) FROM #Mapa WHERE CorregirCorreo=1) CorreosACorregir,(SELECT COUNT(*) FROM #UG) AsignacionesGestorExcel,

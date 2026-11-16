@@ -45,6 +45,7 @@ namespace OrdenesOnline.Infrastructure.Persistence
 
             modelBuilder.Entity<PasswordValidationResult>().HasNoKey();
             ConfigureRepresentantes(modelBuilder);
+            ConfigurePropuestaSolicitud(modelBuilder);
         }
     }
 }

@@ -26,8 +26,8 @@ public sealed class OpersabRepresentantesRepository(OpersabDbContext db) : IOper
             .Select(x=>new {x.Mnemo,x.Tival}).Distinct().ToListAsync(ct);
         if(values.Count!=1)throw new RepresentantesBusinessException("El instrumento no existe, esta inactivo o tiene una clasificacion ambigua.",400);
         var v=values[0];var type=v.Tival.Trim();
-        // Evidencia: sp_web_GetTenenciaRFxCliente y sp_web_GetTenenciaRVxCliente.
-        var renta=type switch {"7" or "8" or "9" or "Q"=>"RF","1" or "2" or "E" or "M"=>"RV",_=>null};
+        // Regla del flujo de propuestas: únicamente los tipos confirmados para RF/RV.
+        var renta=type switch {"8" or "9"=>"RF","1" or "2"=>"RV",_=>null};
         if(renta is null)throw new RepresentantesBusinessException($"El tipo de valor '{type}' no tiene una regla RV/RF validada para este flujo.",400);
         return new(v.Mnemo,type,renta);
     }

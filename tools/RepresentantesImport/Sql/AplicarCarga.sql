@@ -1,5 +1,5 @@
 SET NOCOUNT ON;
-IF EXISTS(SELECT 1 FROM #Mapa WHERE Nuevo=1) AND
+IF (EXISTS(SELECT 1 FROM #Mapa WHERE Nuevo=1) OR EXISTS(SELECT 1 FROM #Admins WHERE Crear=1)) AND
  (NOT EXISTS(SELECT 1 FROM sys.symmetric_keys WHERE name='DATAWEB_KEY') OR NOT EXISTS(SELECT 1 FROM sys.certificates WHERE name='DATAWEB_CERTIFICATE') OR OBJECT_ID('dbo.usp_EncryptText','P') IS NULL)
  THROW 51223,'Faltan las claves/procedimiento de cifrado. Restaurar/provisionar las claves originales; no se inventan ni reemplazan.',1;
 DECLARE @altas int=0,@correos int=0,@gestores int=0,@legados int=0,@grupos int=0,@perfiles int=0,@miembros int=0,@reglas int=0,@opciones int=0;
@@ -23,6 +23,19 @@ BEGIN
  FETCH NEXT FROM personas INTO @codigo,@id,@nuevo,@nombre,@dni,@correo,@externo;
 END;
 CLOSE personas;DEALLOCATE personas;
+DECLARE @adminNombre nvarchar(100),@adminDni varchar(8),@adminCorreo varchar(100),@altasAdmins int=0;
+DECLARE administradores CURSOR LOCAL FAST_FORWARD FOR SELECT Nombre,Dni,Correo FROM #Admins WHERE Crear=1 ORDER BY Orden;
+OPEN administradores;FETCH NEXT FROM administradores INTO @adminNombre,@adminDni,@adminCorreo;
+WHILE @@FETCH_STATUS=0
+BEGIN
+ DECLARE @claveAdmin nvarchar(20)=CONVERT(varchar(20),CRYPT_GEN_RANDOM(10),2),@cifradoAdmin varbinary(max)=NULL;
+ EXEC dbo.usp_EncryptText @claveAdmin,@cifradoAdmin OUTPUT;
+ IF @cifradoAdmin IS NULL THROW 51224,'No se pudo cifrar la clave inicial administrativa. No se aplica el lote.',1;
+ INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,EsExterno) VALUES(@adminNombre,@adminDni,@adminCorreo,@cifradoAdmin,0);
+ SET @altasAdmins+=1;SET @claveAdmin=NULL;SET @cifradoAdmin=NULL;
+ FETCH NEXT FROM administradores INTO @adminNombre,@adminDni,@adminCorreo;
+END;
+CLOSE administradores;DEALLOCATE administradores;
 IF @Actor IS NULL SELECT @Actor=RepresentanteId FROM dbo.UserRepresentante WHERE Dni=@DniActor AND Activo=1;
 IF @ActorInicial=1
 BEGIN
@@ -34,6 +47,16 @@ BEGIN
 END;
 IF NOT EXISTS(SELECT 1 FROM dbo.UserRepresentante WHERE RepresentanteId=@Actor AND Activo=1 AND EsAdmin=1)
  THROW 51217,'El actor no tiene permiso administrativo vigente.',1;
+CREATE TABLE #AdminsElevados(Id int PRIMARY KEY);
+UPDATE u SET EsAdmin=1 OUTPUT inserted.RepresentanteId INTO #AdminsElevados
+ FROM dbo.UserRepresentante u JOIN #Admins a ON a.Dni=u.Dni AND LOWER(a.Correo)=LOWER(u.Correo_Corporativo)
+ WHERE u.Activo=1 AND u.EsAdmin=0;
+INSERT dbo.RepresentanteConfiguracionAuditoria(ActorRepresentanteId,Entidad,Clave,DespuesJson)
+ SELECT @Actor,'administrador',CONVERT(varchar(80),e.Id),
+ (SELECT e.Id RepresentanteId,u.Correo_Corporativo Correo,CONVERT(bit,1) EsAdmin,ORIGINAL_LOGIN() LoginSql,'Administrador inicial solicitado' Origen FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)
+ FROM #AdminsElevados e JOIN dbo.UserRepresentante u ON u.RepresentanteId=e.Id;
+SELECT u.RepresentanteId,u.Nombre,u.Correo_Corporativo,u.EsAdmin FROM dbo.UserRepresentante u
+ JOIN #Admins a ON a.Dni=u.Dni AND LOWER(a.Correo)=LOWER(u.Correo_Corporativo) ORDER BY a.Orden;
 UPDATE u SET Correo_Corporativo=p.Correo FROM dbo.UserRepresentante u JOIN #Mapa m ON m.Id=u.RepresentanteId JOIN #P p ON p.Codigo=m.Codigo WHERE m.CorregirCorreo=1;
 SET @correos=@@ROWCOUNT;
 UPDATE u SET CodigoTrabajador=p.Codigo FROM dbo.UserRepresentante u JOIN #Mapa m ON m.Id=u.RepresentanteId JOIN #P p ON p.Codigo=m.Codigo WHERE u.CodigoTrabajador IS NULL;
@@ -101,8 +124,8 @@ END;
 CLOSE reglas;DEALLOCATE reglas;
 INSERT dbo.RepresentanteConfiguracionAuditoria(ActorRepresentanteId,Entidad,Clave,DespuesJson)
  VALUES(@Actor,'actualizacion_consolidada',JSON_VALUE(@Lote,'$.Fingerprint'),
- (SELECT ORIGINAL_LOGIN() LoginSql,@Actor ActorRepresentanteId,@altas UsuariosAgregados,@correos CorreosCorregidos,@gestores GestoresExcelAgregados,@legados GestoresLegadosAgregados,
+ (SELECT ORIGINAL_LOGIN() LoginSql,@Actor ActorRepresentanteId,@altas UsuariosAgregados,@altasAdmins AdministradoresAgregados,@correos CorreosCorregidos,@gestores GestoresExcelAgregados,@legados GestoresLegadosAgregados,
  @grupos GruposAgregados,@miembros MiembrosAgregados,@perfiles PerfilesAgregados,@reglas ReglasAgregadas,@opciones OpcionesAgregadas,
  (SELECT Codigo,Nombre,'CONTROL_EN_NOMBRE_OPERSAB' Observacion FROM #S WHERE ControlEnNombre=1 FOR JSON PATH) ObservacionesOrigen,JSON_QUERY(@Lote) Lote FOR JSON PATH,WITHOUT_ARRAY_WRAPPER));
-SELECT 'APLICADO' Resultado,@Actor ActorRepresentanteId,@altas UsuariosAgregados,@correos CorreosCorregidos,@gestores GestoresExcelAgregados,@legados GestoresLegadosAgregados,
+SELECT 'APLICADO' Resultado,@Actor ActorRepresentanteId,@altas UsuariosAgregados,@altasAdmins AdministradoresAgregados,@correos CorreosCorregidos,@gestores GestoresExcelAgregados,@legados GestoresLegadosAgregados,
  @grupos GruposAgregados,@miembros MiembrosAgregados,@perfiles PerfilesAgregados,@reglas ReglasAgregadas,@opciones OpcionesAgregadas;

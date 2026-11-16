@@ -60,6 +60,7 @@ public sealed class RepresentanteAusencia : ConfiguracionAuditada
     public int AusenciaId { get; set; }
     public int RepresentanteId { get; set; }
     public int MotivoAusenciaId { get; set; }
+    public string? Detalle { get; set; }
     public DateTime DesdeUtc { get; set; }
     public DateTime HastaUtc { get; set; }
     public bool Cancelada { get; set; }

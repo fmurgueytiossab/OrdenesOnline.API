@@ -1,6 +1,9 @@
 using OrdenesOnline.Domain.DTO;
 using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace OrdenesOnline.Application.Services;
 
@@ -13,7 +16,9 @@ public sealed class PropuestaClienteService
     private readonly IPropuestaDocuSignRepository _docuSignRepository;
     private readonly ActionTokenService _actionTokenService;
     private readonly MarketHoursService _marketHours;
+    private readonly IRepresentantesConfiguracionRepository _configuration;
     private readonly IPropuestaResponsablesService? _responsables;
+    private readonly IPropuestaSolicitudRepository? _solicitudes;
 
     public PropuestaClienteService(
         IPropuestaRepository propuestaRepository,
@@ -23,7 +28,9 @@ public sealed class PropuestaClienteService
         IPropuestaDocuSignRepository docuSignRepository,
         ActionTokenService actionTokenService,
         MarketHoursService marketHours,
-        IPropuestaResponsablesService? responsables = null)
+        IRepresentantesConfiguracionRepository configuration,
+        IPropuestaResponsablesService? responsables = null,
+        IPropuestaSolicitudRepository? solicitudes = null)
     {
         _propuestaRepository = propuestaRepository;
         _representanteRepository = representanteRepository;
@@ -32,7 +39,9 @@ public sealed class PropuestaClienteService
         _docuSignRepository = docuSignRepository;
         _actionTokenService = actionTokenService;
         _marketHours = marketHours;
+        _configuration = configuration;
         _responsables = responsables;
+        _solicitudes = solicitudes;
     }
 
     public async Task<CreatePropuestaClienteResult> Create(
@@ -61,6 +70,20 @@ public sealed class PropuestaClienteService
         {
             return new CreatePropuestaClienteResult(CreatePropuestaClienteStatus.RepresentanteNotFound);
         }
+
+        // Antes de revalidar vigencia/reglas: una propuesta aceptada no se vuelve a crear
+        // aunque entre los intentos haya cambiado el horario o la revision de configuracion.
+        var huella = Fingerprint(request, mercado);
+        if (request.SolicitudId.HasValue)
+        {
+            if (request.SolicitudId == Guid.Empty) return new(CreatePropuestaClienteStatus.SolicitudConflict);
+            if (_solicitudes is null) throw new InvalidOperationException("Repositorio de solicitudes no configurado.");
+            var existing = await _solicitudes.FindAsync(representanteId, request.SolicitudId.Value, cancellationToken);
+            if (existing is not null) return Replay(existing, huella);
+        }
+
+        if (!CarteraPolicy.Resolve(await _configuration.ReadAsync(cancellationToken),representanteId).TieneGrupoActivo)
+            return new(CreatePropuestaClienteStatus.CosabcliForbidden,Advertencia:CarteraPolicy.GrupoRequerido);
 
         if (!clientScope.Cosabcli.Contains(request.Cosabcli.Trim(), StringComparer.OrdinalIgnoreCase))
         {
@@ -94,26 +117,64 @@ public sealed class PropuestaClienteService
             Monto = request.Monto,
             Vigencia = request.Vigencia,
             Mercado = mercado,
-            Estado = PropuestaEstados.Pendiente
+            Estado = PropuestaEstados.Pendiente,
+            CreadoPorRepresentanteId = representanteId,
+            SolicitudId = request.SolicitudId,
+            SolicitudHuella = request.SolicitudId.HasValue ? huella : null
         };
 
-        if (_responsables?.Enabled == true)
-            await _responsables.SaveAsync(representanteId, propuesta, new(request.TitularRepresentanteId,
-                request.ResponsableOrdenRepresentanteId, request.ResponsableOperacionRepresentanteId,
-                request.ModalidadReferencia, request.RevisionResponsables), cancellationToken);
-        else
+        try
         {
-            if (request.TitularRepresentanteId.HasValue || request.ResponsableOrdenRepresentanteId.HasValue
-                || request.ResponsableOperacionRepresentanteId.HasValue || request.ModalidadReferencia is not null)
-                throw new RepresentantesBusinessException("Los nuevos responsables aun no estan activados.");
-            propuesta.CreadoPorRepresentanteId = representanteId;
-            await _propuestaRepository.AddAsync(propuesta, cancellationToken);
+            if (_responsables?.Enabled == true)
+                await _responsables.SaveAsync(representanteId, propuesta, new(request.TitularRepresentanteId,
+                    request.ResponsableOrdenRepresentanteId, request.ResponsableOperacionRepresentanteId,
+                    request.ModalidadReferencia, request.RevisionResponsables), cancellationToken);
+            else
+            {
+                if (request.TitularRepresentanteId.HasValue || request.ResponsableOrdenRepresentanteId.HasValue
+                    || request.ResponsableOperacionRepresentanteId.HasValue || request.ModalidadReferencia is not null)
+                    throw new RepresentantesBusinessException("Los nuevos responsables aun no estan activados.");
+                await _configuration.TransactionAsync(false,async token=>
+                {
+                    if(!CarteraPolicy.Resolve(await _configuration.ReadAsync(token),representanteId).TieneGrupoActivo)
+                        throw new RepresentantesBusinessException(CarteraPolicy.GrupoRequerido,403);
+                    await _propuestaRepository.AddAsync(propuesta, token);
+                    return true;
+                },cancellationToken);
+            }
+        }
+        catch (PropuestaSolicitudDuplicadaException) when (request.SolicitudId.HasValue && _solicitudes is not null)
+        {
+            // El indice unico tambien arbitra solicitudes simultaneas en procesos distintos.
+            // SaveAsync ya revirtio su transaccion; solo el ganador puede enviar a DocuSign.
+            var existing = await _solicitudes.FindAsync(representanteId, request.SolicitudId.Value, cancellationToken);
+            if (existing is null) throw;
+            return Replay(existing, huella);
         }
 
         var envio = await _docuSign.SendAsync(propuesta, request, preparation, cancellationToken);
         return new(CreatePropuestaClienteStatus.Created, propuesta.PropuestaId,
             EnvelopeId: envio.EnvelopeId, DocuSignEnviado: envio.Enviado, Advertencia: envio.Advertencia);
     }
+
+    private static CreatePropuestaClienteResult Replay(PropuestaSolicitud proposal, string huella) =>
+        !string.Equals(proposal.Huella, huella, StringComparison.Ordinal)
+            ? new(CreatePropuestaClienteStatus.SolicitudConflict)
+            : new(CreatePropuestaClienteStatus.Created, proposal.PropuestaId,
+                EnvelopeId: proposal.EnvelopeId, DocuSignEnviado: proposal.EnvioConfirmado, Reutilizada: true,
+                Advertencia: proposal.EnvioConfirmado ? null
+                    : "La propuesta ya esta registrada. El envio para firma aun no esta confirmado. Revise Mis ordenes; no cree otra propuesta para repetir este envio.");
+
+    private static string Fingerprint(PropuestaClienteCreateRequest request, string mercado) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
+            Cosabcli = request.Cosabcli.Trim(), request.Tipo, request.TipoOrden, request.Cantidad,
+            request.Instrumento, Precio = request.Precio?.ToString("G29", CultureInfo.InvariantCulture),
+            Monto = request.Monto?.ToString("G29", CultureInfo.InvariantCulture), Mercado = mercado,
+            request.Moneda, request.Vigencia, request.TitularRepresentanteId,
+            request.ResponsableOrdenRepresentanteId, request.ResponsableOperacionRepresentanteId,
+            request.ModalidadReferencia
+            // RevisionResponsables es una precondicion mutable, no una nueva orden.
+        })));
 
     public async Task<PropuestaClienteReviewResult> GetReview(
         string rawToken,
@@ -213,7 +274,8 @@ public enum CreatePropuestaClienteStatus
     Created,
     RepresentanteNotFound,
     CosabcliForbidden,
-    InvalidMarket
+    InvalidMarket,
+    SolicitudConflict
 }
 
 public sealed record CreatePropuestaClienteResult(
@@ -222,7 +284,8 @@ public sealed record CreatePropuestaClienteResult(
     bool EmailDelivered = false,
     Guid? EnvelopeId = null,
     bool DocuSignEnviado = false,
-    string? Advertencia = null);
+    string? Advertencia = null,
+    bool Reutilizada = false);
 
 public enum PropuestaClienteReviewStatus
 {

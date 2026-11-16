@@ -1,5 +1,7 @@
 using Microsoft.Data.SqlClient;
 using System.Data;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using OrdenesOnline.Tests.TestDoubles;
 using OrdenesOnline.Tools.Import;
 
@@ -7,6 +9,101 @@ namespace OrdenesOnline.Tests;
 
 public sealed class ConsolidatedUpdateTests
 {
+    [LocalDbFact] public async Task DeliveredConsolidatedFileInstallsTheWholeRosterAndBothAdministratorsOnFreshCreate()
+    {
+        await RepresentantesPersistenceTests.WithDatabase(async db=>
+        {
+            await Execute(db,await DatabaseTestScripts.ReadCreate());await Keys(db);
+            var sql=(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"Database","Update OrdenesOnline.Api.sql"))).Replace("\r\n","\n");
+            var start=sql.IndexOf("DECLARE @Lote nvarchar(max)=N'",StringComparison.Ordinal)+"DECLARE @Lote nvarchar(max)=N'".Length;
+            var end=sql.IndexOf("';\nDECLARE @HuellaLote",start,StringComparison.Ordinal);
+            using var payload=JsonDocument.Parse(sql[start..end].Replace("''","'"));
+            var people=payload.RootElement.GetProperty("Personas").EnumerateArray().Where(p=>!p.GetProperty("Excluida").GetBoolean()).ToArray();
+            await Execute(db,"""
+                CREATE TABLE dbo.sab_personal(codper varchar(4),apepat nvarchar(1000),apemat nvarchar(1000),nombre nvarchar(1000),tidocide char(2),nudocide varchar(15),email nvarchar(1000));
+                CREATE TABLE dbo.gestor(gestor varchar(6) PRIMARY KEY,estado char(1));
+                CREATE TABLE dbo.clientes(cosabcli varchar(6),tidocide char(2),nudocide varchar(15),gestor varchar(6),estado char(1));
+                """);
+            foreach(var person in people)
+            {
+                // Origen simulado del lote entregado; no se consulta OPERSAB real desde esta prueba.
+                await using var command=new SqlCommand("INSERT dbo.sab_personal VALUES(@code,@name,N'',N'','02',@dni,@mail);",db);
+                command.Parameters.AddWithValue("@code",person.GetProperty("CodigoTrabajador").GetString());
+                command.Parameters.AddWithValue("@name",person.GetProperty("Nombre").GetString());
+                command.Parameters.AddWithValue("@dni",person.GetProperty("Dni").GetString());
+                command.Parameters.AddWithValue("@mail",person.GetProperty("CorreoOrigen").GetString());
+                await command.ExecuteNonQueryAsync();
+            }
+            foreach(var manager in people.SelectMany(p=>p.GetProperty("Gestores").EnumerateArray().Select(g=>g.GetString()!)).Distinct())
+            {
+                await using var command=new SqlCommand("INSERT dbo.gestor VALUES(@code,'0');",db);
+                command.Parameters.AddWithValue("@code",manager);await command.ExecuteNonQueryAsync();
+            }
+            var server=await Scalar(db,"SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))");
+            sql=Regex.Replace(sql,@"DECLARE @ServidorEsperado sysname=N'[^']*';","DECLARE @ServidorEsperado sysname=N'"+server.Replace("'","''")+"';");
+            sql=Regex.Replace(sql,@"DECLARE @BaseDataweb sysname=N'[^']*';","DECLARE @BaseDataweb sysname=N'"+db.Database+"';");
+            sql=Regex.Replace(sql,@"DECLARE @OpersabDatabase sysname=N'[^']*';","DECLARE @OpersabDatabase sysname=N'"+db.Database+"';");
+            await Execute(db,sql);Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+            await Execute(db,Apply(sql));await Execute(db,Apply(sql));
+            Assert.Equal((people.Length+2).ToString(),await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+            Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE EsAdmin=1 AND Correo_Corporativo IN('fmurgueytio@seminariosab.com.pe','lromero@seminariosab.com.pe')"));
+            Assert.Equal("8",await Scalar(db,"SELECT COUNT(*) FROM dbo.GrupoRepresentante"));
+            Assert.Equal("164",await Scalar(db,"SELECT COUNT(*) FROM dbo.ReglaResponsable WHERE Activo=1"));
+        });
+    }
+    [LocalDbFact] public async Task FreshCreateBootstrapsTwoExplicitAdministratorsOutsideExcelWithoutOldIdsAndPreservesThemOnRetry()
+    {
+        var path=RepresentantesImportTests.Workbook("12345678","=");
+        try
+        {
+            await RepresentantesPersistenceTests.WithDatabase(async db=>
+            {
+                await Execute(db,await DatabaseTestScripts.ReadCreate());await Source(db);await Keys(db);
+                var report=await new RepresentantesExcelImport(db.ConnectionString,db.ConnectionString).AnalyzeAsync(path,new());
+                var sql=await Script(db,report,null,"72372488",[
+                    new("Fernando Murgueytio","72372488","fmurgueytio@seminariosab.com.pe"),
+                    new("Lorena Romero","72565181","lromero@seminariosab.com.pe")]);
+                await Execute(db,sql);Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+                Assert.Equal("",await Scalar(db,"SELECT CONVERT(varchar(20),IDENT_CURRENT('dbo.UserRepresentante')) WHERE IDENT_CURRENT('dbo.UserRepresentante')<>1"));
+                await Execute(db,Apply(sql));
+                Assert.Equal("3",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+                Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE EsAdmin=1 AND Activo=1 AND Dni IN('72372488','72565181')"));
+                Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE RepresentanteId IN(34,35)"));
+                Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE CodigoTrabajador='0001' AND EsAdmin=1"));
+                Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.RepresentanteConfiguracionAuditoria WHERE Entidad='administrador'"));
+                await Execute(db,"""
+                    SELECT RepresentanteId,Password INTO #PasswordsBefore FROM dbo.UserRepresentante;
+                    UPDATE dbo.UserRepresentante SET Nombre='Lorena conservada' WHERE Dni='72565181';
+                    """);
+                await Execute(db,Apply(sql));
+                Assert.Equal("3",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+                Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante u JOIN #PasswordsBefore p ON p.RepresentanteId=u.RepresentanteId WHERE u.Password<>p.Password"));
+                Assert.Equal("Lorena conservada",await Scalar(db,"SELECT Nombre FROM dbo.UserRepresentante WHERE Dni='72565181'"));
+                Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.RepresentanteConfiguracionAuditoria WHERE Entidad='administrador'"));
+            });
+        }
+        finally{File.Delete(path);}
+    }
+
+    [LocalDbFact] public async Task AdministratorIdentityConflictRollsBackTheWholeUpdateWithoutReplacingTheAccount()
+    {
+        var path=RepresentantesImportTests.Workbook("12345678","=");
+        try
+        {
+            await RepresentantesPersistenceTests.WithDatabase(async db=>
+            {
+                await Execute(db,await DatabaseTestScripts.ReadCreate());await Source(db);await Keys(db);
+                await Execute(db,"INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,EsAdmin) VALUES('Fernando','72372488','fmurgueytio@seminariosab.com.pe',0x01,1),('Otra identidad','11112222','lromero@seminariosab.com.pe',0x02,0);");
+                var report=await new RepresentantesExcelImport(db.ConnectionString,db.ConnectionString).AnalyzeAsync(path,new());
+                var sql=await Script(db,report,null,"72372488",[new("Fernando","72372488","fmurgueytio@seminariosab.com.pe"),new("Lorena","72565181","lromero@seminariosab.com.pe")]);
+                Assert.Equal(51227,(await Assert.ThrowsAsync<SqlException>(()=>Execute(db,Apply(sql)))).Number);
+                Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
+                Assert.Equal("1",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE Dni='11112222' AND EsAdmin=0"));
+                Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.GrupoRepresentante"));
+            });
+        }
+        finally{File.Delete(path);}
+    }
     [LocalDbFact] public async Task OriginalDatabasePreviewsWithoutWritesThenInstallsEverythingAndIsRepeatable()
     {
         var path=RepresentantesImportTests.Workbook("12345678","=",pendingScenario:true);
@@ -177,8 +274,8 @@ public sealed class ConsolidatedUpdateTests
         }
         finally{File.Delete(path);}
     }
-    private static async Task<string> Script(SqlConnection db,ImportReport report,int? actor,string firstDni)=>ConsolidatedUpdate.Generate(
-        Path.Combine(AppContext.BaseDirectory,"Sql"),report,await Scalar(db,"SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))"),db.Database,db.Database,actor,firstDni);
+    private static async Task<string> Script(SqlConnection db,ImportReport report,int? actor,string firstDni,IReadOnlyList<AdministradorInicial>? administrators=null)=>ConsolidatedUpdate.Generate(
+        Path.Combine(AppContext.BaseDirectory,"Sql"),report,await Scalar(db,"SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))"),db.Database,db.Database,actor,firstDni,administrators);
     private static string Apply(string sql)=>sql.Replace("DECLARE @Aplicar bit=0;","DECLARE @Aplicar bit=1;");
     private static async Task Legacy(SqlConnection db)
     {

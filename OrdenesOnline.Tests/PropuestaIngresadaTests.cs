@@ -79,6 +79,13 @@ public sealed class PropuestaIngresadaTests
             await using var context = new AppDbContext(options);
             await context.Database.ExecuteSqlRawAsync(await DatabaseTestScripts.ReadCreate());
             await context.Database.ExecuteSqlRawAsync("SET IDENTITY_INSERT dbo.UserRepresentante ON; INSERT dbo.UserRepresentante(RepresentanteId,Nombre,Correo_Corporativo,Dni,Password) VALUES(7,'Actor de prueba','actor@example.com','70000007',0x01); SET IDENTITY_INSERT dbo.UserRepresentante OFF;");
+            await context.Database.ExecuteSqlRawAsync("""
+                SET IDENTITY_INSERT dbo.UserRepresentante ON;
+                INSERT dbo.UserRepresentante(RepresentanteId,Nombre,Correo_Corporativo,Dni,Password) VALUES(8,'Otro ejecutor','otro@example.com','80000008',0x01);
+                SET IDENTITY_INSERT dbo.UserRepresentante OFF;
+                INSERT dbo.ReglaResponsable(TitularRepresentanteId,TipoRenta,Accion,ModoResolucion,ModificadoPorId)
+                VALUES(7,'RV','ENVIO_ORDEN','TITULAR',7),(7,'RV','ENVIO_OPERACION','LISTA',7);
+                """);
             var scope = new FakeRepresentanteClientScopeRepository();
             var tracking = new PropuestaSeguimientoRepository(context, scope);
             var signing = new PropuestaDocuSignRepository(context);
@@ -87,7 +94,9 @@ public sealed class PropuestaIngresadaTests
             {
                 NombreOperador = "Prueba", CorreoCorporativo = "prueba@example.com", Cosabcli = i == 8 ? "OTHER" : "C001",
                 Tipo = "Compra", TipoOrden = "Limite", Cantidad = 10, Instrumento = "ABC", Precio = 5,
-                Vigencia = "Hoy", Mercado = "BVL", Estado = i == 2 ? "Pendiente" : i == 3 ? "Cancelado" : "Aceptado"
+                Vigencia = "Hoy", Mercado = "BVL", Estado = i == 2 ? "Pendiente" : i == 3 ? "Cancelado" : "Aceptado",
+                CreadoPorRepresentanteId=i==8?8:7,TitularRepresentanteId=7,ResponsableOrdenRepresentanteId=7,
+                ResponsableOperacionRepresentanteId=i==8?8:7,ReglaOrdenId=1,ReglaOperacionId=2,TipoRenta="RV",ModalidadReferencia="Inmediata"
             }).ToArray();
             proposals[0].Estado = PropuestaEstados.Pendiente;
             proposals[4].Estado = PropuestaEstados.Pendiente;

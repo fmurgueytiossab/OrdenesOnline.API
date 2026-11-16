@@ -38,7 +38,7 @@ public sealed class PropuestaController : ControllerBase
 
         return result.Status switch
         {
-            CreatePropuestaStatus.Forbidden => Problem(title: "El usuario no tiene permiso para crear propuestas.",statusCode: StatusCodes.Status403Forbidden),
+            CreatePropuestaStatus.Forbidden => Problem(title: result.Message ?? "El usuario no tiene permiso para crear propuestas.",statusCode: StatusCodes.Status403Forbidden),
             CreatePropuestaStatus.MarketClosed or CreatePropuestaStatus.InvalidValidity => Problem(
                 title: result.Message, statusCode: StatusCodes.Status409Conflict),
             CreatePropuestaStatus.RepresentanteNotFound => Problem(

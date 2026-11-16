@@ -6,7 +6,7 @@ using System.Text;
 
 namespace OrdenesOnline.Domain.entities
 {
-    public class Propuesta
+    public partial class Propuesta
     {
         public int PropuestaId { get; set; }
 
@@ -36,7 +36,6 @@ namespace OrdenesOnline.Domain.entities
         public int? ReglaOperacionId { get; set; }
         public string? TipoRenta { get; set; }
         public string? ModalidadReferencia { get; set; }
-        public string? NombreResponsableOperacion { get; set; }
         public int? IngresadoPorRepresentanteId { get; set; }
         public DateTime? FechaIngresoUtc { get; set; }
 

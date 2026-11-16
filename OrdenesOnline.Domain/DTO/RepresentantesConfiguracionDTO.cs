@@ -41,10 +41,12 @@ public sealed class CambioRepresentante
     [StringLength(7)] public string ModoResolucion { get; set; } = "";
     [MaxLength(200)] public int[] Opciones { get; set; } = [];
     public int MotivoAusenciaId { get; set; }
+    [StringLength(500)] public string? Detalle { get; set; }
     public DateTimeOffset? Desde { get; set; }
     public DateTimeOffset? Hasta { get; set; }
 }
-public sealed record ResponsableOpcionDTO(int RepresentanteId, string Nombre, string CorreoCorporativo);
+public sealed record ResponsableOpcionDTO(int RepresentanteId, string Nombre, string CorreoCorporativo,
+    bool Disponible = true, string? MotivoNoDisponible = null);
 public sealed record TitularResponsablesDTO(int RepresentanteId, string Nombre, bool PuedeCrear,
     int? ReglaOrdenId, int? ReglaOperacionId, IReadOnlyList<ResponsableOpcionDTO> Orden,
     IReadOnlyList<ResponsableOpcionDTO> Operacion, string? Error);
