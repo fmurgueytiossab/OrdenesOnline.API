@@ -19,6 +19,11 @@ public sealed class FakeDocuSignRepository : IPropuestaDocuSignRepository
         return Task.FromResult(1L);
     }
     public Task ConfirmSentAsync(int propuestaId, Guid envelopeId, CancellationToken ct) => Task.CompletedTask;
+    public async Task<bool> SendIfPendingAsync(int propuestaId, Func<CancellationToken, Task> send, CancellationToken ct)
+    {
+        await send(ct);
+        return true;
+    }
     public Task<bool> HasAsync(int p, CancellationToken ct) => Task.FromResult(HasEnvelope);
     public Task<DocuSignSobre?> FindAsync(Guid e, Guid a, CancellationToken ct) => Task.FromResult(Found);
     public Task ApplyAsync(DocuSignSobre s, DocuSignEstado e, CancellationToken ct)

@@ -89,6 +89,31 @@ public sealed class PropuestaClienteController : ControllerBase
         };
     }
 
+    [HttpPost("{propuestaId:int:min(1)}/cancelar")]
+    [ProducesResponseType<PropuestaCanceladaResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PropuestaCanceladaResponse>> Cancelar(
+        int propuestaId, [FromServices] PropuestaCancelacionService cancelacion, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var representanteId))
+            return Problem(title: "La identidad autenticada no contiene un usuario válido.",
+                statusCode: StatusCodes.Status401Unauthorized);
+
+        var result = await cancelacion.Cancelar(representanteId, propuestaId, cancellationToken);
+        return result switch
+        {
+            CancelarPropuestaStatus.Success => Ok(new PropuestaCanceladaResponse(propuestaId, "CANCELADO")),
+            CancelarPropuestaStatus.NotFound => Problem(title: "La propuesta no está disponible para este usuario.",
+                statusCode: StatusCodes.Status404NotFound),
+            CancelarPropuestaStatus.DocuSignNoConfirmado => Problem(title: "No se pudo confirmar la anulación del sobre en DocuSign.",
+                detail: "Actualiza el seguimiento antes de intentar cancelar nuevamente.", statusCode: StatusCodes.Status502BadGateway),
+            _ => Problem(title: "El estado de la orden no permite cancelarla.", statusCode: StatusCodes.Status409Conflict),
+        };
+    }
+
     [HttpPost]
     [ProducesResponseType<CreatePropuestaClienteResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<CreatePropuestaClienteResponse>(StatusCodes.Status200OK)]
@@ -216,6 +241,7 @@ public sealed class PropuestaClienteController : ControllerBase
 }
 
 public sealed record PropuestaIngresadaResponse(int PropuestaId, string Estado);
+public sealed record PropuestaCanceladaResponse(int PropuestaId, string Estado);
 
 public sealed record CreatePropuestaClienteResponse(
     bool Success,

@@ -25,7 +25,6 @@ public sealed class PropuestaSeguimientoService
         var (start, end) = PropuestaTrackingDay.GetUtcRange(DateTimeOffset.UtcNow);
         var proposals = snapshot.Propuestas
             .Where(p => p.FechaRegistro >= start && p.FechaRegistro < end)
-            .Where(p=>PropuestaIngresoPolicy.CumpleEtapaDeIngreso(representanteId,p,snapshot.Firmas?.GetValueOrDefault(p.PropuestaId)))
             .OrderBy(p => GetStatusPriority(GetStatus(p.Estado, snapshot.Firmas?.GetValueOrDefault(p.PropuestaId))))
             .ThenByDescending(p => p.FechaRegistro)
             .ThenByDescending(p => p.PropuestaId)
@@ -36,18 +35,27 @@ public sealed class PropuestaSeguimientoService
             var local = PropuestaTrackingDay.ToPeru(p.FechaRegistro);
             var firma = snapshot.Firmas?.GetValueOrDefault(p.PropuestaId);
             var estado = GetStatus(p.Estado, firma);
+            var cancelada = estado == "CANCELADO";
+            var esPropuestaHistorica = p.CreadoPorRepresentanteId is null && p.TitularRepresentanteId is null
+                && p.ResponsableOrdenRepresentanteId is null && p.ResponsableOperacionRepresentanteId is null;
+            var nombreCreador = esPropuestaHistorica ? p.NombreOperador
+                : p.CreadoPorRepresentanteId is int creatorId ? snapshot.NombresRepresentantes?.GetValueOrDefault(creatorId) : null;
             return new PropuestaSeguimientoItem(
                 p.PropuestaId, p.Cosabcli.Trim(), DateOnly.FromDateTime(local),
                 TimeOnly.FromDateTime(local), string.Empty, p.Instrumento.Trim(),
                 p.Tipo.Trim().ToUpperInvariant() is "V" or "VENTA" ? "V" : "C",
-                p.Cantidad, 0m, 0m, p.Cantidad, p.Precio, estado, GetChannel(p.Mercado),
+                p.Cantidad, 0m, cancelada ? p.Cantidad : 0m, cancelada ? 0m : p.Cantidad,
+                p.Precio, estado, GetChannel(p.Mercado),
                 p.ResponsableOperacionRepresentanteId==representanteId && PropuestaIngresoPolicy.Lista(p,firma),
                 p.CreadoPorRepresentanteId,p.TitularRepresentanteId,p.ResponsableOrdenRepresentanteId,
                 p.ResponsableOperacionRepresentanteId,p.NombreOperador,
-                p.ResponsableOperacionRepresentanteId is int executorId ? snapshot.NombresEjecutores?.GetValueOrDefault(executorId) : null,
+                p.ResponsableOperacionRepresentanteId is int executorId ? snapshot.NombresRepresentantes?.GetValueOrDefault(executorId) : null,
                 p.ModalidadReferencia,p.TipoRenta,p.IngresadoPorRepresentanteId,
-                p.IngresadoPorRepresentanteId is int enteredBy ? snapshot.NombresIngresadores?.GetValueOrDefault(enteredBy) : null,
-                p.FechaIngresoUtc.HasValue?DateTime.SpecifyKind(p.FechaIngresoUtc.Value,DateTimeKind.Utc):null);
+                p.IngresadoPorRepresentanteId is int enteredBy ? snapshot.NombresRepresentantes?.GetValueOrDefault(enteredBy) : null,
+                p.FechaIngresoUtc.HasValue?DateTime.SpecifyKind(p.FechaIngresoUtc.Value,DateTimeKind.Utc):null,
+                PuedeCancelar: true, NombreCreador: nombreCreador,
+                NombreCanceladoPor: cancelada && p.CanceladoPorRepresentanteId is int canceledBy
+                    ? snapshot.NombresRepresentantes?.GetValueOrDefault(canceledBy) : null);
         }).ToList();
 
         return new(PropuestaSeguimientoStatus.Success,

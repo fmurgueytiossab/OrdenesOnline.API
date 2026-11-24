@@ -38,6 +38,7 @@ namespace OrdenesOnline.Domain.entities
         public string? ModalidadReferencia { get; set; }
         public int? IngresadoPorRepresentanteId { get; set; }
         public DateTime? FechaIngresoUtc { get; set; }
+        public int? CanceladoPorRepresentanteId { get; set; }
 
     }
 

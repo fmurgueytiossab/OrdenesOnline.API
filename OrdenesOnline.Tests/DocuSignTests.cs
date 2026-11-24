@@ -19,6 +19,63 @@ namespace OrdenesOnline.Tests;
 public sealed class DocuSignTests
 {
     [Theory]
+    [InlineData("sent", 1)]
+    [InlineData("delivered", 1)]
+    [InlineData("created", 0)]
+    [InlineData("completed", 0)]
+    [InlineData("declined", 0)]
+    [InlineData("voided", 0)]
+    public async Task CancellationOnlyVoidsOpenEnvelopes(string status, int expectedVoids)
+    {
+        using var fixture = new Fixture(1);
+        fixture.Handler.EnvelopeStatus = status;
+
+        await fixture.Client.CancelOpenEnvelope(fixture.Envelope, default);
+
+        Assert.Equal(expectedVoids, fixture.Handler.VoidCalls);
+        Assert.Equal(expectedVoids == 1 ? "voided" : status, fixture.Handler.EnvelopeStatus);
+        Assert.Equal(0, fixture.Handler.SendCalls);
+    }
+
+    [Theory]
+    [InlineData("voided", true)]
+    [InlineData("completed", true)]
+    [InlineData("sent", false)]
+    public async Task CancellationChecksCurrentStatusAfterAnUnconfirmedVoid(string current, bool confirmed)
+    {
+        using var fixture = new Fixture(1);
+        fixture.Handler.EnvelopeStatus = "sent";
+        fixture.Handler.VoidStatusAfterError = current;
+
+        if (confirmed)
+            await fixture.Client.CancelOpenEnvelope(fixture.Envelope, default);
+        else
+            await Assert.ThrowsAsync<HttpRequestException>(() => fixture.Client.CancelOpenEnvelope(fixture.Envelope, default));
+
+        Assert.Equal(1, fixture.Handler.VoidCalls);
+    }
+
+    [Theory]
+    [InlineData("account-d.docusign.com", "https://demo.docusign.net")]
+    [InlineData("account.docusign.com", "https://na2.docusign.net")]
+    public async Task Authentication_UsesConfiguredOAuthHostAndDiscoveredAccountUri(string authHost, string accountUri)
+    {
+        using var fixture = new Fixture(1, authHost: authHost);
+        fixture.Handler.AccountUri = accountUri;
+        var templatePath = $"/templates/{fixture.Options.IndividualTemplateId}/recipients";
+
+        using var response = await fixture.Client.Request(HttpMethod.Get, templatePath, null, default);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new[]
+        {
+            new Uri($"https://{authHost}/oauth/token"),
+            new Uri($"https://{authHost}/oauth/userinfo"),
+            new Uri($"{accountUri}/restapi/v2.1/accounts/{fixture.Account}{templatePath}")
+        }, fixture.Handler.RequestUris);
+    }
+
+    [Theory]
     [InlineData("{\"error\":\"consent_required\"}", "DocuSign HTTP 400 consent_required")]
     [InlineData("{\"error\":\"invalid_grant\",\"error_description\":\"no_valid_keys_or_signatures\"}", "DocuSign HTTP 400 invalid_grant no_valid_keys_or_signatures")]
     [InlineData("{\"errorCode\":\"USER_NOT_FOUND\"}", "DocuSign HTTP 400 USER_NOT_FOUND")]
@@ -651,7 +708,7 @@ public sealed class DocuSignTests
         public DocuSignClient Client { get; }
         private readonly HttpClient _http;
         private readonly int _count;
-        public Fixture(int count, bool configureThreeTemplate = true)
+        public Fixture(int count, bool configureThreeTemplate = true, string authHost = "account-d.docusign.com")
         {
             _count = count;
             System.IO.Directory.CreateDirectory(Directory);
@@ -661,7 +718,7 @@ public sealed class DocuSignTests
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["DocuSign:IntegrationKey"] = Guid.NewGuid().ToString(), ["DocuSign:UserId"] = Guid.NewGuid().ToString(),
-                ["DocuSign:AccountId"] = Account.ToString(), ["DocuSign:AuthServer"] = "account-d.docusign.com",
+                ["DocuSign:AccountId"] = Account.ToString(), ["DocuSign:AuthServer"] = authHost,
                 ["DocuSign:PrivateKeyPath"] = key, ["DocuSign:IndividualTemplateId"] = Guid.NewGuid().ToString(),
                 ["DocuSign:JointTemplateId"] = Guid.NewGuid().ToString(), ["DocuSign:IndividualRole"] = "Cliente",
                 ["DocuSign:JointFirstRole"] = "Titular1", ["DocuSign:JointSecondRole"] = "Titular2",
@@ -689,12 +746,15 @@ public sealed class DocuSignTests
 
     private sealed class Handler(int count, Guid account, Guid envelope) : HttpMessageHandler
     {
-        public int CreateCalls, SendCalls, DownloadCalls, RequestCalls;
+        public List<Uri> RequestUris { get; } = [];
+        public string AccountUri { get; set; } = "https://demo.docusign.net";
+        public int CreateCalls, SendCalls, DownloadCalls, RequestCalls, VoidCalls;
         public string? DownloadFailure;
         public string? Draft;
         public string? AuthError;
         public Action? BeforeSend;
         public bool LoseSendResponse;
+        public string? VoidStatusAfterError;
         public string? MissingDecision, DecisionFault;
         public string? UnexpectedTextLabel, MissingTextLabel;
         public string[] TemplateRecipientIds = Enumerable.Range(1, count).Select(i => i.ToString()).ToArray();
@@ -704,12 +764,14 @@ public sealed class DocuSignTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             RequestCalls++;
-            var path = request.RequestUri!.AbsolutePath;
+            var uri = request.RequestUri!;
+            RequestUris.Add(uri);
+            var path = uri.AbsolutePath;
             if (path.EndsWith("/oauth/token") && AuthError is not null)
                 return new(HttpStatusCode.BadRequest) { Content = new StringContent(AuthError, Encoding.UTF8, "application/json") };
             object data;
             if (path.EndsWith("/oauth/token")) data = new { access_token = "test-token", expires_in = 3600 };
-            else if (path.EndsWith("/oauth/userinfo")) data = new { accounts = new[] { new { account_id = account, base_uri = "https://demo.docusign.net" } } };
+            else if (path.EndsWith("/oauth/userinfo")) data = new { accounts = new[] { new { account_id = account, base_uri = AccountUri } } };
             else if (path.Contains("/templates/") && path.EndsWith("/recipients")) data = new
             {
                 signers = Enumerable.Range(1, count).Select(i => new { recipientId = TemplateRecipientIds[i - 1], roleName = count == 1 ? "Cliente" : $"Titular{i}" })
@@ -742,6 +804,18 @@ public sealed class DocuSignTests
             { CreateCalls++; Draft = await request.Content!.ReadAsStringAsync(ct); data = new { envelopeId = envelope }; }
             else if (request.Method == HttpMethod.Put)
             {
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                if (body.RootElement.GetProperty("status").GetString() == "voided")
+                {
+                    VoidCalls++;
+                    if (VoidStatusAfterError is { } current)
+                    {
+                        EnvelopeStatus = current;
+                        throw new HttpRequestException("Respuesta de anulación no confirmada.");
+                    }
+                    EnvelopeStatus = "voided";
+                    return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+                }
                 SendCalls++; BeforeSend?.Invoke();
                 if (LoseSendResponse) throw new HttpRequestException("Respuesta perdida");
                 data = new { envelopeId = envelope, status = "sent" };
@@ -767,7 +841,7 @@ public sealed class DocuSignTests
             else if (path.EndsWith("/documents/combined"))
             {
                 DownloadCalls++;
-                Assert.Equal("?certificate=true", request.RequestUri.Query);
+                Assert.Equal("?certificate=true", uri.Query);
                 if (DownloadFailure == "timeout") throw new OperationCanceledException("Timeout del proveedor");
                 if (DownloadFailure == "http-error") return new(HttpStatusCode.ServiceUnavailable)
                 { Content = new StringContent("{\"errorCode\":\"DOCUMENT_UNAVAILABLE\"}") };

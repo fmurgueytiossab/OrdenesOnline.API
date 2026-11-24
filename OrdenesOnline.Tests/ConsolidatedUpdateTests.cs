@@ -9,12 +9,55 @@ namespace OrdenesOnline.Tests;
 
 public sealed class ConsolidatedUpdateTests
 {
+    [LocalDbFact]
+    public async Task RestoredCopyOnlyAddsMissingCancellationSchemaAndPreservesExistingData()
+    {
+        await RepresentantesPersistenceTests.WithDatabase(async db =>
+        {
+            await Execute(db, await DatabaseTestScripts.ReadCreate());
+            await Execute(db, """
+                ALTER TABLE dbo.Propuesta DROP CONSTRAINT FK_Propuesta_CanceladoPorRepresentanteId;
+                ALTER TABLE dbo.Propuesta DROP COLUMN CanceladoPorRepresentanteId;
+                INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,EsAdmin)
+                VALUES('Usuario de la copia','70000007','copia@example.com',0x0102,0);
+                INSERT dbo.Propuesta(Fecha_Registro,Nombre_Operador,Correo_Corporativo,Cosabcli,Tipo,Instrumento,
+                    Tipo_Orden,Cantidad,Vigencia,Mercado,Estado)
+                VALUES(SYSUTCDATETIME(),'Usuario de la copia','copia@example.com','C001','Compra','AAPL',
+                    'Mercado',10,'Hoy','BVL','Cancelado');
+                """);
+            var sql = await ReadDeliveredScript(db, "Update OrdenesOnline.Api.sql");
+
+            Assert.Equal("REVISION_ESQUEMA", await Scalar(db, sql));
+            Assert.Equal("", await Scalar(db, "SELECT COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId')"));
+            Assert.Equal("ESQUEMA_APLICADO", await Scalar(db, Apply(sql)));
+            Assert.Equal("4", await Scalar(db, "SELECT COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId')"));
+            Assert.Equal("1", await Scalar(db, """
+                SELECT COUNT(*) FROM dbo.Propuesta WHERE Estado='Cancelado' AND Cantidad=10
+                AND CanceladoPorRepresentanteId IS NULL;
+                """));
+            Assert.Equal("1", await Scalar(db, """
+                SELECT COUNT(*) FROM dbo.UserRepresentante WHERE Nombre='Usuario de la copia' AND Password=0x0102 AND EsAdmin=0;
+                """));
+            Assert.Equal("1", await Scalar(db, "SELECT COUNT(*) FROM dbo.UserRepresentante"));
+            Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.RepresentanteConfiguracionAuditoria"));
+            Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.GrupoRepresentante"));
+
+            await Execute(db, "EXEC sys.sp_rename N'dbo.FK_Propuesta_CanceladoPorRepresentanteId',N'FK_Propuesta_AutorExistente',N'OBJECT';");
+            Assert.Equal("AL_DIA", await Scalar(db, Apply(sql)));
+            Assert.Equal("1", await Scalar(db, """
+                SELECT COUNT(*) FROM sys.foreign_key_columns
+                WHERE parent_object_id=OBJECT_ID('dbo.Propuesta')
+                  AND parent_column_id=COLUMNPROPERTY(parent_object_id,'CanceladoPorRepresentanteId','ColumnId');
+                """));
+        });
+    }
+
     [LocalDbFact] public async Task DeliveredConsolidatedFileInstallsTheWholeRosterAndBothAdministratorsOnFreshCreate()
     {
         await RepresentantesPersistenceTests.WithDatabase(async db=>
         {
             await Execute(db,await DatabaseTestScripts.ReadCreate());await Keys(db);
-            var sql=(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"Database","Update OrdenesOnline.Api.sql"))).Replace("\r\n","\n");
+            var sql=await ReadDeliveredScript(db, "Aprovisionamiento integral DATAWEB.sql");
             var start=sql.IndexOf("DECLARE @Lote nvarchar(max)=N'",StringComparison.Ordinal)+"DECLARE @Lote nvarchar(max)=N'".Length;
             var end=sql.IndexOf("';\nDECLARE @HuellaLote",start,StringComparison.Ordinal);
             using var payload=JsonDocument.Parse(sql[start..end].Replace("''","'"));
@@ -39,17 +82,26 @@ public sealed class ConsolidatedUpdateTests
                 await using var command=new SqlCommand("INSERT dbo.gestor VALUES(@code,'0');",db);
                 command.Parameters.AddWithValue("@code",manager);await command.ExecuteNonQueryAsync();
             }
-            var server=await Scalar(db,"SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))");
-            sql=Regex.Replace(sql,@"DECLARE @ServidorEsperado sysname=N'[^']*';","DECLARE @ServidorEsperado sysname=N'"+server.Replace("'","''")+"';");
-            sql=Regex.Replace(sql,@"DECLARE @BaseDataweb sysname=N'[^']*';","DECLARE @BaseDataweb sysname=N'"+db.Database+"';");
             sql=Regex.Replace(sql,@"DECLARE @OpersabDatabase sysname=N'[^']*';","DECLARE @OpersabDatabase sysname=N'"+db.Database+"';");
             await Execute(db,sql);Assert.Equal("0",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
             await Execute(db,Apply(sql));await Execute(db,Apply(sql));
+            Assert.Equal("4", await Scalar(db, "SELECT COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId')"));
             Assert.Equal((people.Length+2).ToString(),await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante"));
             Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.UserRepresentante WHERE EsAdmin=1 AND Correo_Corporativo IN('fmurgueytio@seminariosab.com.pe','lromero@seminariosab.com.pe')"));
             Assert.Equal("8",await Scalar(db,"SELECT COUNT(*) FROM dbo.GrupoRepresentante"));
             Assert.Equal("164",await Scalar(db,"SELECT COUNT(*) FROM dbo.ReglaResponsable WHERE Activo=1"));
         });
+    }
+
+    private static async Task<string> ReadDeliveredScript(SqlConnection db, string fileName)
+    {
+        var sql = (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Database", fileName)))
+            .Replace("\r\n", "\n");
+        var server = await Scalar(db, "SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))");
+        sql = sql.Replace("DECLARE @ServidorEsperado sysname=N'SvrBD011';",
+            "DECLARE @ServidorEsperado sysname=N'" + server.Replace("'", "''") + "';");
+        return sql.Replace("DECLARE @BaseDataweb sysname=N'DATAWEB';",
+            "DECLARE @BaseDataweb sysname=N'" + db.Database + "';");
     }
     [LocalDbFact] public async Task FreshCreateBootstrapsTwoExplicitAdministratorsOutsideExcelWithoutOldIdsAndPreservesThemOnRetry()
     {

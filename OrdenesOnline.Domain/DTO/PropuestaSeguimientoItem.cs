@@ -20,7 +20,10 @@ public sealed record PropuestaSeguimientoItem(
     int? ResponsableOrdenRepresentanteId = null, int? ResponsableOperacionRepresentanteId = null,
     string? NombreResponsableOrden = null, string? NombreResponsableOperacion = null,
     string? ModalidadReferencia = null, string? TipoRenta = null,
-    int? IngresadoPorRepresentanteId = null,string? NombreIngresadoPor = null,DateTime? FechaIngresoUtc = null);
+    int? IngresadoPorRepresentanteId = null,string? NombreIngresadoPor = null,DateTime? FechaIngresoUtc = null,
+    bool PuedeCancelar = false,
+    string? NombreCreador = null,
+    string? NombreCanceladoPor = null);
 
 public sealed record PropuestaSeguimientoPage(
     IReadOnlyList<PropuestaSeguimientoItem> Items,

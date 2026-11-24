@@ -38,7 +38,8 @@ public sealed class DocuSignPropuestasService(IClienteFirmantesRepository contac
             signers = await client.DraftSigners(envelope.Value, signers, ct);
             await repository.RegisterAsync(propuesta.PropuestaId, envelope.Value, options.AccountId, plan.TemplateId, signers, ct);
             registered = true;
-            await client.Send(envelope.Value, ct);
+            if (!await repository.SendIfPendingAsync(propuesta.PropuestaId, token => client.Send(envelope.Value, token), ct))
+                return new(envelope, false, "La propuesta ya no está pendiente y el sobre no se envió para firma.");
             await repository.ConfirmSentAsync(propuesta.PropuestaId, envelope.Value, ct);
             return new(envelope, true);
         }

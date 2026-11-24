@@ -64,6 +64,7 @@ public partial class AppDbContext
         prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.ResponsableOrdenRepresentanteId).OnDelete(DeleteBehavior.Restrict);
         prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.ResponsableOperacionRepresentanteId).OnDelete(DeleteBehavior.Restrict);
         prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.IngresadoPorRepresentanteId).OnDelete(DeleteBehavior.Restrict);
+        prop.HasOne<Representante>().WithMany().HasForeignKey(x=>x.CanceladoPorRepresentanteId).OnDelete(DeleteBehavior.Restrict);
         prop.HasOne<ReglaResponsable>().WithMany().HasForeignKey(x=>x.ReglaOrdenId).OnDelete(DeleteBehavior.Restrict);
         prop.HasOne<ReglaResponsable>().WithMany().HasForeignKey(x=>x.ReglaOperacionId).OnDelete(DeleteBehavior.Restrict);
     }

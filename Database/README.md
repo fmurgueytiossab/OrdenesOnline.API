@@ -1,39 +1,38 @@
 # Base de datos de OrdenesOnline.API
 
-Guía vigente, consolidada el 16 de noviembre de 2026. En esta carpeta solo hay dos scripts SQL y esta guía.
+En esta carpeta están los scripts de creación y actualización de OrdenesOnline.API.
 
 | Situación | Qué ejecutar |
 | --- | --- |
-| Base existente, original o parcialmente actualizada | **Update OrdenesOnline.Api.sql**. Incluye esquema, usuarios, gestores, grupos, Master, perfiles y reglas. |
-| Base nueva vacía | **Create OrdenesOnline.Api.sql** para crear el esquema; después el mismo **Update** para los datos y la configuración. |
+| Copia de DATAWEB de Producción restaurada en Test | **Update OrdenesOnline.Api.sql**. Aplica solo la migración de esta versión sobre el esquema base existente. |
+| Base nueva vacía | **Create OrdenesOnline.Api.sql** para crear el esquema. Si se necesita la carga inicial histórica, usar [Aprovisionamiento integral DATAWEB.sql](../tools/RepresentantesImport/Sql/Legado/Aprovisionamiento%20integral%20DATAWEB.sql). |
 
-El Update es autocontenido: se ejecuta en SSMS sin SQLCMD, PowerShell, Excel instalado, JSON externos ni scripts auxiliares. Sustituye todos los Updates, provisionamientos y preparaciones separados que se entregaron antes. El Seed antiguo se conserva únicamente como fixture de regresión, no como paso de instalación.
+El Update se ejecuta en SSMS y cambia únicamente el esquema relacionado con el autor de cancelación. El aprovisionamiento histórico queda en el importador de representantes.
 
 ## Si se elimina y se crea nuevamente la base
 
 Crear la base vacia y ejecutar el Create actualizado. Antes de cargar usuarios, restaurar/provisionar DATAWEB_KEY y DATAWEB_CERTIFICATE y su cadena de proteccion; las definiciones de procedimientos no crean claves criptograficas.
 
-El Update ya contiene las dos cuentas administrativas solicitadas: Fernando Murgueytio (`fmurgueytio@seminariosab.com.pe`) y Lorena Romero (`lromero@seminariosab.com.pe`). Se incluyen separadamente del Excel, con los DNI verificados de sus cuentas actuales, y ambas quedan con `EsAdmin=1`. No se inventa un CodigoTrabajador ni se les asignan carteras o membresias por ser administradores.
+El aprovisionamiento inicial contiene las dos cuentas administrativas solicitadas. Fernando Murgueytio (`fmurgueytio@seminariosab.com.pe`) y Lorena Romero (`lromero@seminariosab.com.pe`) se incluyen separadamente del Excel, con los DNI verificados de sus cuentas actuales y `EsAdmin=1`.
 
 El archivo entregado tiene `@ActorRepresentanteId=NULL` y el DNI de Fernando en `@DniPrimerAdministrador`. El actor se resuelve por identidad; los IDs 34 y 35 de la base anterior no se reutilizan. En una base nueva crea las cuentas con contrasenas iniciales aleatorias cifradas y utiliza el restablecimiento habitual para acceder. El script no muestra contrasenas ni envia mensajes. Si las cuentas ya existen y sus identidades coinciden, conserva IDs, nombres y contrasenas; un conflicto de DNI/correo o una cuenta inactiva detiene toda la carga.
 
-Primero ejecutar el Update completo con `@Aplicar=0` y revisar; despues con `@Aplicar=1`. No hay otro Update que ejecutar para propuestas, solicitudes, nombres de ejecutor, grupos o reglas.
+Para la carga inicial, ejecutar el archivo de aprovisionamiento con `@Aplicar=0`. Tras revisar los resultados, repetir con `@Aplicar=1`.
 
-## Ejecutar sobre la base de prueba actual
+## Actualizar una copia de DATAWEB restaurada en Test
 
-1. Abrir `Update OrdenesOnline.Api.sql` en SSMS y seleccionar `DATAWEB` de `SvrBD011`, el destino verificado. OPERSAB debe estar en ese mismo servidor SQL.
-2. Ejecutar el archivo completo con `@Aplicar=0`. Solo consulta y utiliza tablas temporales: no crea objetos permanentes, no inserta usuarios y no consume identidades. Revisar sus resultados.
-3. Cambiar únicamente `@Aplicar` a `1` y ejecutar otra vez el archivo completo. Esquema y carga se aplican en una sola transacción. Un conflicto revierte todo el intento.
-4. Comprobar el resultado final `APLICADO` y los contadores. No volver a ejecutar los scripts antiguos. Repetir el Update no duplica usuarios, grupos, asignaciones ni reglas y no reemplaza contraseñas existentes.
-5. Ejecutar/desplegar las versiones compatibles del API y Angular y reiniciar el API. La configuración local entregada usa `Representantes:UsarGestoresExplicitos=true`. Revisar que User Secrets o `Representantes__UsarGestoresExplicitos` no la sobrescriban. El SQL no reinicia IIS ni despliega software.
+1. Restaurar el respaldo y seleccionar `DATAWEB` de `SvrBD011` (`10.80.1.11`) en SSMS.
+2. Ejecutar `Update OrdenesOnline.Api.sql` con `@Aplicar=0`. `REVISION_ESQUEMA` indica que falta la columna de autor de cancelación o su clave foránea. `AL_DIA` confirma que ambas ya existen.
+3. Si aparecen cambios pendientes, repetir con `@Aplicar=1`. `ESQUEMA_APLICADO` confirma que la transacción agregó los elementos faltantes. Los datos del respaldo, incluidos usuarios, contraseñas, gestores, grupos, reglas y propuestas, se conservan.
+4. Publicar las versiones compatibles de API y frontend una vez comprobado el esquema.
 
-Los parámetros de servidor/bases ya están completados para el destino revisado. El actor se obtiene por el DNI de Fernando y se provisionan tambien los permisos administrativos de Lorena, segun lo solicitado. Si otro administrador activo ya existe y el actor no esta autorizado, el Update se detiene. No se conceden permisos de administracion a Sonia o Cecilia por pertenecer a Master. La vista previa incluye un resultado separado para las cuentas administrativas, y el resultado final muestra sus IDs reales y `EsAdmin`.
+A fecha de la revisión, DATAWEB de Test ya tenía el esquema base de seguimiento. El cambio de esta versión es `dbo.Propuesta.CanceladoPorRepresentanteId int NULL` con referencia a `dbo.UserRepresentante.RepresentanteId`. La migración parte del esquema de la versión anterior.
 
-La previsualización muestra identidades negativas para usuarios o grupos todavía inexistentes: son identificadores temporales del plan, no IDs que se escribirán en la base.
+En el modo de carga inicial, la vista previa muestra identidades negativas para usuarios o grupos todavía inexistentes. Son identificadores temporales del plan.
 
 ## Correccion de reintentos de envio (16 de noviembre)
 
-Estos cambios ya estan incluidos en **Create OrdenesOnline.Api.sql** y en el unico **Update OrdenesOnline.Api.sql**. No se requiere otro Update. Incluyen `Propuesta.SolicitudId`, `SolicitudHuella`, su check y el indice unico por creador/solicitud. Tambien retiran la columna duplicada NombreResponsableOperacion, conservando el ID del ejecutor y ajustando el check de responsables completos. El Update mantiene su previsualizacion y revalidacion integral de identidades, carteras y reglas; un conflicto no se omite.
+El esquema base incluye `Propuesta.SolicitudId`, `SolicitudHuella`, su check y el índice único por creador y solicitud. El ID del ejecutor identifica al responsable de operación. Estos cambios ya están incluidos en **Create OrdenesOnline.Api.sql** y en el aprovisionamiento histórico.
 
 El navegador conserva en sessionStorage la identidad de cada envio no confirmado, separada por cuenta, y la reutiliza tras un error o recarga al enviar los mismos datos. La API devuelve la propuesta registrada y nunca vuelve a enviar su sobre por ese reintento. Reutilizar la identidad con otros datos devuelve 409. El indice SQL tambien protege solicitudes simultaneas. Las propuestas historicas conservan ambos campos NULL. Clientes antiguos que no envien `SolicitudId` mantienen compatibilidad, por lo que se deben desplegar juntos API y frontend actualizados.
 
@@ -82,19 +81,21 @@ G=Oficina y H=Subgrupo. La persona se incorpora al último nivel informado. No s
 
 Sonia y Cecilia tienen membresía directa en Master con `PuedeConsultarTodosClientes=1`. Pueden consultar todos los clientes activos, incluso sin gestor o sin titular DATAWEB. Se mantienen el filtro de estado distinto de 9, la búsqueda, los límites y la información de bloqueos. El permiso global no se propaga a compañeros de oficina ni concede por sí solo creación de propuestas, marcado de ingreso o administración.
 
-El alcance normal utiliza una sola fuente: miembros autorizados → RepresentanteGestor → clientes.gestor. Los miembros activos comparten la unión deduplicada de sus carteras para consultar y crear propuestas. El marcado Ingresado depende del ejecutor asignado a cada propuesta, segun el flujo descrito debajo. No hay flags adicionales por cuenta para estas acciones. Master agrega consulta global sin ampliar por sí solo el alcance operativo. Desactivar usuario/grupo/membresía revoca el alcance correspondiente. La API vuelve a comprobar el usuario activo y el alcance vigente; una selección enviada por el navegador no los concede.
+El alcance normal utiliza una sola fuente: miembros autorizados → RepresentanteGestor → clientes.gestor. Los miembros activos comparten la unión deduplicada de sus carteras para consultar clientes y crear propuestas. El seguimiento, la cancelación y el marcado Ingresado dependen de los roles guardados en cada propuesta. No hay flags adicionales por cuenta para estas acciones. Master agrega consulta global sin ampliar por sí solo el alcance operativo. Desactivar usuario/grupo/membresía revoca el alcance correspondiente. La API vuelve a comprobar el usuario activo y el alcance vigente; una selección enviada por el navegador no los concede.
 
 Para crear una propuesta, incluso sobre la cartera propia, el preparador debe tener al menos una membresia activa en un grupo activo con todos sus ancestros habilitados. `EsAdmin` permite administrar la configuracion y no omite este requisito. Sin membresia habilitada, la cartera propia puede seguir consultandose pero no permite crear; el formulario lo comunica mediante toast y deshabilita Enviar orden. Ambos endpoints de creacion vuelven a validar el grupo antes de guardar. Pertenecer a Master cumple el requisito de membresia, pero no concede creacion global sobre las carteras de otras personas. Las nuevas cuentas administrativas de Fernando y Lorena requieren que se les asigne un grupo desde el modulo de grupos antes de enviar propuestas.
 
 ## Seguimiento de propuestas por creador y ejecutor
 
-Mis ordenes conserva el filtro vigente de propuestas del dia en Lima. El creador ve su propuesta desde el registro, aunque despues pierda acceso a la cartera. El ejecutor asignado, si es otra persona, empieza a verla cuando la propuesta esta Aceptado y el sobre vigente de DocuSign y todos sus firmantes estan completed. Esta restriccion de etapa tambien se aplica si el ejecutor pertenece al mismo grupo o tiene consulta global. Cuando el creador y el ejecutor coinciden, conserva el seguimiento desde la creacion, pero solo puede ingresar despues de las firmas.
+Mis órdenes muestra las propuestas del día en Lima desde su registro al creador, al gestor del cliente guardado en `TitularRepresentanteId` y al ejecutor asignado. La asignación concede acceso a esa propuesta, incluso sin cartera propia del cliente. La cartera compartida y el acceso global de Master se aplican a la consulta de clientes. Las propuestas antiguas sin IDs de creador ni responsables se vinculan al creador por su nombre y correo corporativo registrados.
 
-La asignacion del ejecutor concede acceso exclusivamente a esa propuesta, incluso sin cartera propia de ese cliente; no agrega clientes a sus busquedas ni membresias de grupo. Los demas usuarios conservan su consulta por cartera. El responsable formal de orden, el creador, los companeros de grupo y los administradores no pueden marcar ingresada una propuesta si no son tambien su ejecutor asignado. Las propuestas anteriores sin ejecutor permanecen de consulta y no se les inventa un responsable para habilitar ingreso.
+Los tres roles pueden cancelar una propuesta pendiente, enviada, firmada o ingresada desde Mis órdenes. La API valida la cuenta y la asignación. Si el sobre sigue abierto en DocuSign, se anula antes de registrar la cancelación. El documento firmado y el usuario y la fecha del ingreso original se conservan. La columna Estado muestra quién realizó el ingreso cuando se conoce. El botón Cancelar orden se oculta al confirmarse la cancelación. El filtro ofrece Pendiente, Enviado, Firmado, Ingresado y Cancelado.
 
-El creador ve `Esperando ingreso por Miguel` cuando esta firmada; el ejecutor recibe el boton `Marcar ingresada`. Despues del ingreso, ambos ven `Ingresada por Miguel` y el detalle muestra la hora de Lima a partir de FechaIngresoUtc. Los nombres se consultan desde UserRepresentante mediante los IDs de ejecutor/ingresador; no se agrega ninguna columna de nombre en Propuesta. El ejecutor conserva las propuestas ya ingresadas en el seguimiento del dia.
+El creador ve `Esperando ingreso por Miguel` cuando está firmada y el ejecutor puede marcarla como ingresada. La columna Estado muestra `Ingresado por` para órdenes ingresadas y `Cancelado por` para órdenes canceladas desde Mis órdenes. El detalle conserva el historial del ingreso y su hora en Lima. Los nombres se consultan en `UserRepresentante` mediante los IDs guardados en la propuesta.
 
-El endpoint de ingreso verifica la cuenta activa y el ejecutor asignado. El UPDATE SQL vuelve a exigir ese ID, el estado Aceptado, el sobre vigente completed y el total exacto de firmas requeridas. El ingreso guarda IngresadoPorRepresentanteId y FechaIngresoUtc. Repetirlo o recibir dos solicitudes concurrentes no modifica nuevamente el actor ni la fecha. La pantalla actualiza la lista desde el servidor despues del exito; el refresco periodico existente actualiza las otras sesiones. No se requieren tablas, columnas ni estados nuevos.
+La cancelación desde Mis órdenes guarda `Propuesta.CanceladoPorRepresentanteId` junto con el cambio de estado. El esquema actualizado incluye la columna en Create y Update. Las cancelaciones anteriores y las automáticas de DocuSign quedan sin autor de Órdenes Online. En bases existentes, aplicar el esquema con Update antes de publicar la API que usa la columna.
+
+El endpoint de ingreso verifica la cuenta activa y el ejecutor asignado. El UPDATE SQL vuelve a exigir ese ID, el estado Aceptado, el sobre vigente completed y el total exacto de firmas requeridas. El ingreso guarda IngresadoPorRepresentanteId y FechaIngresoUtc. Repetirlo o recibir dos solicitudes concurrentes no modifica nuevamente el actor ni la fecha. La pantalla actualiza la lista desde el servidor despues del exito; el refresco periodico existente actualiza las otras sesiones.
 
 ## Responsables, títulos y disponibilidad
 
@@ -117,11 +118,11 @@ Los motivos iniciales de ausencia son Vacaciones, Descanso médico, Licencia y O
 
 ## Base nueva y cifrado
 
-El Create contiene quince tablas y cinco procedimientos y rechaza una base que ya tenga objetos del API. Incluye el mismo esquema de representantes que el Update y no carga personas ni ejecuta otros archivos.
+El Create contiene quince tablas y cinco procedimientos, y requiere una base vacía de objetos del API. Crea el esquema vigente.
 
-Para cargar una base nueva, usar despues el mismo Update ajustando sus parametros al servidor/base nuevos. El archivo entregado ya permite iniciar con Fernando como actor por DNI y crea tanto a Fernando como a Lorena con `EsAdmin=1`. Estas dos cuentas adicionales son independientes del lote del Excel; repetir el Update conserva sus contrasenas.
+Para cargar una base nueva, usar después el archivo de aprovisionamiento con los parámetros del servidor y la base correspondientes. Permite iniciar con Fernando como actor por DNI y crea tanto a Fernando como a Lorena con `EsAdmin=1`. Estas dos cuentas son independientes del lote del Excel. Repetir la carga conserva sus contraseñas.
 
-Las altas requieren DATAWEB_KEY y DATAWEB_CERTIFICATE correctamente provisionados. Ni Create ni Update inventan, sustituyen o exportan claves. Para reutilizar contraseñas antiguas se deben restaurar las claves originales con su cadena de protección. En la base actual esas claves y el procedimiento de cifrado existen. Las cuentas nuevas reciben una clave aleatoria cifrada que no se muestra; se utiliza el restablecimiento existente para habilitar acceso. La carga no envía mensajes.
+Las altas requieren DATAWEB_KEY y DATAWEB_CERTIFICATE correctamente provisionados. Para reutilizar contraseñas antiguas se deben restaurar las claves originales con su cadena de protección. Las cuentas nuevas reciben una clave aleatoria cifrada y utilizan el restablecimiento existente para habilitar el acceso.
 
 ## Simplificación de representantes
 
@@ -268,7 +269,7 @@ Validación del módulo: 264 pruebas backend/LocalDB y 88 pruebas de frontend ap
 
 Los módulos reutilizan los selectores, checkboxes, calendarios y botones Angular Material utilizados por Nueva orden y Mis órdenes. Las ediciones de reglas, grupos y membresías y la confirmación de cancelar una ausencia se abren en el modal compartido con foco atrapado, cierre por Escape y retorno de foco. Se unificaron los hover de tablas y botones y el listado de grupos tiene scroll independiente. El sidebar presenta Nueva orden y Mis órdenes antes de los módulos nuevos.
 
-Create y Update incorporan `RepresentanteAusencia.Detalle nvarchar(500) NULL`. Para una base que ya tenga instalado el esquema de representantes, basta ejecutar lo siguiente en el destino elegido antes de publicar la nueva API; no es necesario volver a cargar usuarios y reglas:
+El esquema base incluye `RepresentanteAusencia.Detalle nvarchar(500) NULL`. En una instalación anterior a ese cambio, se puede agregar con la siguiente instrucción:
 
 ```sql
 USE [DATAWEB];

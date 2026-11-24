@@ -214,11 +214,13 @@ IF OBJECT_ID('dbo.CK_Propuesta_Solicitud','C') IS NULL
  END;
  IF COL_LENGTH('dbo.Propuesta','IngresadoPorRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD IngresadoPorRepresentanteId int NULL;
  IF COL_LENGTH('dbo.Propuesta','FechaIngresoUtc') IS NULL ALTER TABLE dbo.Propuesta ADD FechaIngresoUtc datetime2(3) NULL;
+ IF COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId') IS NULL ALTER TABLE dbo.Propuesta ADD CanceladoPorRepresentanteId int NULL;
  DECLARE @campo sysname,@ref sysname,@sql nvarchar(max);
  DECLARE fk_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT * FROM (VALUES
   ('CreadoPorRepresentanteId','UserRepresentante'),('TitularRepresentanteId','UserRepresentante'),
   ('ResponsableOrdenRepresentanteId','UserRepresentante'),('ResponsableOperacionRepresentanteId','UserRepresentante'),
-  ('IngresadoPorRepresentanteId','UserRepresentante'),('ReglaOrdenId','ReglaResponsable'),('ReglaOperacionId','ReglaResponsable')) f(campo,tabla);
+  ('IngresadoPorRepresentanteId','UserRepresentante'),('CanceladoPorRepresentanteId','UserRepresentante'),
+  ('ReglaOrdenId','ReglaResponsable'),('ReglaOperacionId','ReglaResponsable')) f(campo,tabla);
  OPEN fk_cursor; FETCH NEXT FROM fk_cursor INTO @campo,@ref;
  WHILE @@FETCH_STATUS=0 BEGIN
   IF OBJECT_ID('dbo.FK_Propuesta_'+@campo,'F') IS NULL BEGIN

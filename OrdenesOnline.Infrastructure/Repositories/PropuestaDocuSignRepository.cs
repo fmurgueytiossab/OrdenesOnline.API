@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 using OrdenesOnline.Infrastructure.Persistence;
 
@@ -35,6 +36,8 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
         if (firmantes.Count is not (1 or 2 or 3)) throw new ArgumentException("Se requiere uno, dos o tres firmantes.");
         var connection = await Connection(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
+        if (await LockProposalState(connection, transaction, propuestaId, ct) is not (PropuestaEstados.Pendiente or PropuestaEstados.Aceptado))
+            throw new InvalidOperationException("La propuesta no admite el registro de un sobre nuevo.");
         await using var insert = Command(connection, """
             INSERT dbo.PropuestaDocuSign(PropuestaId,EnvelopeId,AccountId,TemplateId,EstadoSobre,FirmasRequeridas)
             OUTPUT INSERTED.PropuestaDocuSignId VALUES(@propuesta,@envelope,@account,@template,'created',@count);
@@ -52,6 +55,26 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
         }
         await transaction.CommitAsync(ct);
         return id;
+    }
+
+    public async Task<bool> SendIfPendingAsync(int propuestaId, Func<CancellationToken, Task> send, CancellationToken ct)
+    {
+        var connection = await Connection(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        if (await LockProposalState(connection, transaction, propuestaId, ct) != PropuestaEstados.Pendiente)
+            return false;
+
+        await send(ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    private static async Task<string?> LockProposalState(DbConnection connection, DbTransaction transaction, int propuestaId, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT Estado FROM dbo.Propuesta WITH (UPDLOCK,HOLDLOCK) WHERE PropuestaId=@id;
+            """, transaction, ("@id", propuestaId));
+        return (await command.ExecuteScalarAsync(ct)) as string;
     }
 
     public async Task ConfirmSentAsync(int propuestaId, Guid envelopeId, CancellationToken ct)
@@ -107,6 +130,7 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
             throw new InvalidOperationException("No se puede aceptar una propuesta sin todas las firmas.");
         var connection = await Connection(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
+        await LockProposalState(connection, transaction, sobre.PropuestaId, ct);
         // Bloqueo por sobre, eventos duplicados y consultas concurrentes no hacen retroceder un estado terminal.
         await using var update = Command(connection, """
             UPDATE dbo.PropuestaDocuSign WITH (UPDLOCK,HOLDLOCK)
@@ -136,7 +160,8 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
             await using var proposal = Command(connection, """
                 UPDATE p SET Estado=@state FROM dbo.propuesta p
                 JOIN dbo.PropuestaDocuSign d ON d.PropuestaId=p.PropuestaId AND d.EsVigente=1
-                WHERE d.PropuestaDocuSignId=@id AND p.Estado='Pendiente'
+                WHERE d.PropuestaDocuSignId=@id
+                  AND (p.Estado='Pendiente' OR (p.Estado='Aceptado' AND @state='Cancelado'))
                   AND (d.EstadoSobre<>'completed' OR
                     (SELECT COUNT(*) FROM dbo.PropuestaDocuSignFirmante f
                       WHERE f.PropuestaDocuSignId=d.PropuestaDocuSignId AND f.EstadoFirmante='completed')=d.FirmasRequeridas);

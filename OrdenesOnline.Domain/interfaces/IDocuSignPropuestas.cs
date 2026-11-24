@@ -30,6 +30,7 @@ public interface IPropuestaDocuSignRepository
 {
     Task<long> RegisterAsync(int propuestaId, Guid envelopeId, Guid accountId,
         Guid templateId, IReadOnlyList<DocuSignFirmante> firmantes, CancellationToken ct);
+    Task<bool> SendIfPendingAsync(int propuestaId, Func<CancellationToken, Task> send, CancellationToken ct);
     Task ConfirmSentAsync(int propuestaId, Guid envelopeId, CancellationToken ct);
     Task<bool> HasAsync(int propuestaId, CancellationToken ct);
     Task<DocuSignSobre?> FindAsync(Guid envelopeId, Guid accountId, CancellationToken ct);

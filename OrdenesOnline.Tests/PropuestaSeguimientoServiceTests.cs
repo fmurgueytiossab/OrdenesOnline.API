@@ -6,7 +6,7 @@ namespace OrdenesOnline.Tests;
 
 public sealed class PropuestaSeguimientoServiceTests
 {
-    [Fact] public async Task ExecutorQueueIsFilteredBeforePaginationAndCreatorRetainsTheWholeLifecycle()
+    [Fact] public async Task CreatorAndExecutorSeeTheWholeLifecycleAndOnlyTheExecutorCanMarkEntry()
     {
         var proposals=Enumerable.Range(1,5).Select(id=>Proposal(id,"BVL")).ToArray();
         foreach(var p in proposals){p.CreadoPorRepresentanteId=1;p.ResponsableOperacionRepresentanteId=7;}
@@ -18,10 +18,14 @@ public sealed class PropuestaSeguimientoServiceTests
             [3]=new(){PropuestaId=3,EstadoSobre="completed",FirmasRequeridas=2,FirmasCompletadas=2,TotalFirmantes=2}
         };
         var names=new Dictionary<int,string>{{7,"Miguel"}};
-        var service=new PropuestaSeguimientoService(new FakeRepository(new(true,proposals,signatures,NombresEjecutores:names,NombresIngresadores:names)));
-        var first=(await service.Get(7,1,1)).Page!;Assert.Equal(2,first.TotalCount);
-        Assert.Equal(3,Assert.Single(first.Items).CodigoOrden);Assert.True(first.Items[0].PuedeMarcarIngresado);
-        var entered=Assert.Single((await service.Get(7,2,1)).Page!.Items);Assert.Equal(4,entered.CodigoOrden);
+        var service=new PropuestaSeguimientoService(new FakeRepository(new(true,proposals,signatures,NombresRepresentantes:names)));
+        var first=(await service.Get(7,1,1)).Page!;Assert.Equal(5,first.TotalCount);
+        var sent = Assert.Single(first.Items);
+        Assert.Equal(2, sent.CodigoOrden);
+        Assert.True(sent.PuedeCancelar);
+        Assert.False(sent.PuedeMarcarIngresado);
+        Assert.True(Assert.Single((await service.Get(7,2,1)).Page!.Items).PuedeMarcarIngresado);
+        var entered=Assert.Single((await service.Get(7,5,1)).Page!.Items);Assert.Equal(4,entered.CodigoOrden);
         Assert.Equal("Miguel",entered.NombreIngresadoPor);Assert.Equal(DateTimeKind.Utc,entered.FechaIngresoUtc!.Value.Kind);
         var creator=(await service.Get(1,1,20)).Page!;Assert.Equal(5,creator.TotalCount);
         Assert.False(creator.Items.Single(p=>p.CodigoOrden==3).PuedeMarcarIngresado);
@@ -162,6 +166,8 @@ public sealed class PropuestaSeguimientoServiceTests
         new(new FakeRepository(new(true, proposals)));
     private sealed class FakeRepository(PropuestaSeguimientoSnapshot snapshot) : IPropuestaSeguimientoRepository
     {
+        public Task<CancelarPropuestaStatus> CancelarAsync(int representanteId, int propuestaId,
+            Func<SobreParaCancelar, CancellationToken, Task> cancelarSobre, CancellationToken ct) => throw new NotSupportedException();
         public Task<MarcarPropuestaIngresadaStatus> MarkEnteredAsync(int id, int proposal, CancellationToken token = default) =>
             Task.FromResult(MarcarPropuestaIngresadaStatus.NotSigned);
         public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, CancellationToken token = default) =>

@@ -52,6 +52,8 @@ public sealed class PropuestaIngresadaTests
 
     private sealed class StubRepository(MarcarPropuestaIngresadaStatus status) : IPropuestaSeguimientoRepository
     {
+        public Task<CancelarPropuestaStatus> CancelarAsync(int representanteId, int propuestaId,
+            Func<SobreParaCancelar, CancellationToken, Task> cancelarSobre, CancellationToken ct) => throw new NotSupportedException();
         public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, CancellationToken ct = default) =>
             Task.FromResult(new PropuestaSeguimientoSnapshot(true, []));
         public Task<MarcarPropuestaIngresadaStatus> MarkEnteredAsync(int id, int proposal, CancellationToken ct = default) =>
@@ -120,7 +122,10 @@ public sealed class PropuestaIngresadaTests
             Assert.Equal("sent", (await signing.FindAsync(pending.EnvelopeId, account, default))!.Estado);
 
             var page = (await new PropuestaSeguimientoService(tracking).Get(7, 1, 20)).Page!;
-            Assert.Equal(7, page.TotalCount);
+            Assert.Equal(8, page.TotalCount);
+            var owned = page.Items.Single(p => p.CodigoOrden == proposals[7].PropuestaId);
+            Assert.True(owned.PuedeCancelar);
+            Assert.False(owned.PuedeMarcarIngresado);
             Assert.Equal("FIRMADO", page.Items.Single(p => p.CodigoOrden == signed.PropuestaId).Estado);
             Assert.True(page.Items.Single(p => p.CodigoOrden == signed.PropuestaId).PuedeMarcarIngresado);
             Assert.Equal("ENVIADO", page.Items.Single(p => p.CodigoOrden == pending.PropuestaId).Estado);
@@ -137,6 +142,7 @@ public sealed class PropuestaIngresadaTests
             var cancelled = (await new PropuestaSeguimientoService(tracking).Get(7, 1, 20)).Page!
                 .Items.Single(p => p.CodigoOrden == pending.PropuestaId);
             Assert.Equal("CANCELADO", cancelled.Estado);
+            Assert.Null(cancelled.NombreCanceladoPor);
             Assert.False(cancelled.PuedeMarcarIngresado);
             Assert.Equal(MarcarPropuestaIngresadaStatus.NotSigned, await tracking.MarkEnteredAsync(7, pending.PropuestaId));
             Assert.Equal("Cancelado", (await context.Propuestas.AsNoTracking()

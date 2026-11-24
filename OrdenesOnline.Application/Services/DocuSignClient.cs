@@ -253,6 +253,28 @@ public sealed class DocuSignClient(HttpClient http, DocuSignOptions options) : I
         using var response = await Request(HttpMethod.Put, $"/envelopes/{envelope}", new { status = "sent" }, ct);
     }
 
+    public async Task CancelOpenEnvelope(Guid envelope, CancellationToken ct)
+    {
+        var path = $"/envelopes/{envelope}";
+        using var response = await GetJson(path, ct);
+        var status = String(response.RootElement, "status");
+        if (status is "created" or "completed" or "declined" or "voided") return;
+        if (status is not ("sent" or "delivered"))
+            throw new HttpRequestException("El estado del sobre no permite confirmar la cancelación.");
+
+        try
+        {
+            using var result = await Request(HttpMethod.Put, path,
+                new { status = "voided", voidedReason = "Propuesta cancelada en OrdenesOnline." }, ct);
+        }
+        catch (HttpRequestException) when (!ct.IsCancellationRequested)
+        {
+            // El sobre pudo completarse o anularse mientras DocuSign respondía.
+            using var current = await GetJson(path, ct);
+            if (String(current.RootElement, "status") is not ("completed" or "declined" or "voided")) throw;
+        }
+    }
+
     public async Task<DocuSignEstado> Status(DocuSignSobre tracked, CancellationToken ct)
     {
         using var envelope = await GetJson($"/envelopes/{tracked.EnvelopeId}", ct);

@@ -143,6 +143,7 @@ builder.Services.AddScoped<IDocuSignPropuestas, DocuSignPropuestasService>();
 builder.Services.AddScoped<DocuSignDocumentoService>();
 builder.Services.AddScoped<IPropuestaSeguimientoRepository, PropuestaSeguimientoRepository>();
 builder.Services.AddScoped<PropuestaSeguimientoService>();
+builder.Services.AddScoped<PropuestaCancelacionService>();
 builder.Services.AddScoped<IActionTokenRepository, ActionTokenRepository>();
 builder.Services.AddScoped<ActionTokenService>();
 
