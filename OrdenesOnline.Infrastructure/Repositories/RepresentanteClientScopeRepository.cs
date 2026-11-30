@@ -35,12 +35,15 @@ public sealed class RepresentanteClientScopeRepository : IRepresentanteClientSco
             var access=CarteraPolicy.Resolve(config,representanteId);
             if(access.Consulta.Count==0)return new(false,[],[],[],[]);
             var explicitGestores=CarteraPolicy.Gestores(config,access.Consulta);
-            async Task<List<string>> Clients(string[] codes)=>codes.Length==0?[]:await _opersabContext.Clientes.AsNoTracking()
-                .Where(x=>x.Estado!="9"&&x.Gestor!=null&&codes.Contains(x.Gestor)).Select(x=>x.Cosabcli).Distinct().ToListAsync(cancellationToken);
+            async Task<List<string>> Clients(string[] codes, bool includeUnassigned = false) =>
+                codes.Length == 0 && !includeUnassigned ? [] : await _opersabContext.Clientes.AsNoTracking()
+                    .Where(x => x.Estado != "9" && (codes.Contains(x.Gestor!) ||
+                        (includeUnassigned && (x.Gestor == null || x.Gestor.Trim() == ""))))
+                    .Select(x => x.Cosabcli).Distinct().ToListAsync(cancellationToken);
             var read=access.ConsultaGlobalClientes
                 ?await _opersabContext.Clientes.AsNoTracking().Where(x=>x.Estado!="9").Select(x=>x.Cosabcli).Distinct().ToListAsync(cancellationToken)
                 :await Clients(explicitGestores);
-            var create=await Clients(CarteraPolicy.Gestores(config,access.Crear));
+            var create=await Clients(CarteraPolicy.Gestores(config,access.Crear), access.PuedeCrearSinGestor(representanteId));
             var enter=await Clients(CarteraPolicy.Gestores(config,access.Ingresar));
             return new(true,explicitGestores,read,create,enter,access.ConsultaGlobalClientes);
         }

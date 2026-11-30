@@ -3,7 +3,10 @@ using OrdenesOnline.Domain.DTO;
 namespace OrdenesOnline.Domain.entities;
 
 public sealed record AccesoRepresentantes(IReadOnlySet<int> Consulta,IReadOnlySet<int> Crear,IReadOnlySet<int> Ingresar,bool ConsultaGlobalClientes=false,
-    bool TieneGrupoActivo=false);
+    bool TieneGrupoActivo=false)
+{
+    public bool PuedeCrearSinGestor(int actorId) => ConsultaGlobalClientes && Crear.Contains(actorId);
+}
 public static class CarteraPolicy
 {
     public const string GrupoRequerido = "Para enviar una propuesta debes pertenecer al menos a un grupo activo y habilitado.";

@@ -10,6 +10,7 @@ using OrdenesOnline_API.Features.Propuestas;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authorization;
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.Data.SqlClient;
 using OrdenesOnline.Domain.DTO;
 using OrdenesOnline_API.Features.Authentication;
@@ -49,6 +50,23 @@ builder.Services
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
             ClockSkew = TimeSpan.Zero
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var email = context.Principal?.FindFirst(JwtRegisteredClaimNames.Email)?.Value;
+                if (email is null || !int.TryParse(context.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var id))
+                {
+                    context.Fail("Identidad autenticada inválida.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                if (!await db.Representantes.AsNoTracking().AnyAsync(user => user.RepresentanteId == id
+                    && user.Activo && user.CorreoCorporativo == email, context.HttpContext.RequestAborted))
+                    context.Fail("La cuenta ya no está activa o su correo ha cambiado.");
+            }
         };
     });
 

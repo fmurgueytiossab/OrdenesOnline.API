@@ -45,7 +45,10 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
     {
         bool User(int id)=>c.Usuarios.Any(x=>x.RepresentanteId==id);
         bool ActiveUser(int id)=>c.Usuarios.Any(x=>x.RepresentanteId==id&&x.Activo);
-        if(v.Tipo is not "grupo")Require(User(v.RepresentanteId),"Representante inexistente.");
+        if (v.Tipo is "usuario" or "editar-usuario")
+            Require(User(v.RepresentanteId), "Representante inexistente.", 404);
+        else if (v.Tipo is not ("grupo" or "alta-usuario"))
+            Require(User(v.RepresentanteId), "Representante inexistente.");
         switch(v.Tipo)
         {
             case "gestor":
@@ -77,20 +80,58 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
                 v.Detalle=RepresentanteAusenciasService.ValidateDetail(c,v.MotivoAusenciaId,v.Detalle);
                 Require(!c.Ausencias.Any(x=>x.RepresentanteId==v.RepresentanteId&&!x.Cancelada&&x.DesdeUtc<v.Hasta!.Value.UtcDateTime&&x.HastaUtc>v.Desde!.Value.UtcDateTime),"La ausencia se superpone con otra vigente.",409);break;
             case "usuario":Require(v.Activo||v.RepresentanteId!=actor,"No puede desactivar su propia cuenta administradora.");break;
+            case "alta-usuario":
+            case "editar-usuario":
+                ValidateIdentity(c, v);
+                break;
             default:throw new RepresentantesBusinessException("Tipo de cambio no permitido.",400);
         }
     }
+
+    private static void ValidateIdentity(ConfiguracionRepresentantes config, CambioRepresentante change)
+    {
+        change.Nombre = change.Nombre.Trim();
+        change.CorreoCorporativo = (change.CorreoCorporativo ?? "").Trim();
+        change.Dni = (change.Dni ?? "").Trim();
+        change.CodigoTrabajador = string.IsNullOrWhiteSpace(change.CodigoTrabajador) ? null : change.CodigoTrabajador.Trim();
+
+        Require(change.Nombre.Length is > 0 and <= 100, "Ingrese un nombre de hasta 100 caracteres.");
+        Require(change.CorreoCorporativo.Length <= 100 && MailAddress.TryCreate(change.CorreoCorporativo, out var email)
+            && email.Address == change.CorreoCorporativo && email.Host.Contains('.'), "Ingrese un correo corporativo válido.");
+        Require(change.Dni.Length == 8 && change.Dni.All(char.IsAsciiDigit), "El DNI debe tener 8 dígitos.");
+        Require(change.CodigoTrabajador is null or { Length: <= 4 }, "El código de trabajador admite hasta 4 caracteres.");
+
+        var otherUsers = config.Usuarios.Where(u => change.Tipo == "alta-usuario" || u.RepresentanteId != change.RepresentanteId);
+        Require(!otherUsers.Any(u => string.Equals(u.CorreoCorporativo.Trim(), change.CorreoCorporativo, StringComparison.OrdinalIgnoreCase)),
+            "El correo corporativo ya está registrado.", 409);
+        Require(!otherUsers.Any(u => u.Dni.Trim() == change.Dni), "El DNI ya está registrado.", 409);
+        Require(change.CodigoTrabajador is null || !otherUsers.Any(u =>
+                string.Equals(u.CodigoTrabajador?.Trim(), change.CodigoTrabajador, StringComparison.OrdinalIgnoreCase)),
+            "El código de trabajador ya está registrado.", 409);
+    }
+
     public async Task<ResponsablesPropuestaDTO> GetAsync(int actorId,string cosabcli,string instrumento,CancellationToken ct)
     {
         Require(Enabled,"El nuevo alcance aun no esta activado.",409);
         var c=await repository.ReadAsync(ct);
         var access=CarteraPolicy.Resolve(c,actorId);
         Require(access.Consulta.Count>0,"El usuario no existe o esta inactivo.",401);
-        var gestor=await opersab.GestorClienteAsync(cosabcli.Trim(),ct);
-        var titularIds=c.Gestores.Where(x=>x.Activo&&x.CodigoGestor==gestor&&access.Consulta.Contains(x.RepresentanteId)).Select(x=>x.RepresentanteId).Distinct().Order().ToArray();
-        Require(gestor is not null&&titularIds.Length>0,
-            access.ConsultaGlobalClientes?"El cliente es visible por consulta global, pero no tiene un titular de cartera configurado para propuestas.":"El cliente no pertenece a una cartera autorizada.",
-            access.ConsultaGlobalClientes?409:403);
+        var cartera = await opersab.CarteraClienteAsync(cosabcli.Trim(), ct);
+        if (cartera is null)
+            throw new RepresentantesBusinessException("El cliente no pertenece a una cartera autorizada.", 403);
+
+        var gestor = cartera.Gestor;
+        var sinGestor = string.IsNullOrEmpty(gestor);
+        int[] titularIds = sinGestor && access.PuedeCrearSinGestor(actorId)
+            ? [actorId]
+            : c.Gestores.Where(x => !sinGestor && x.Activo && access.Consulta.Contains(x.RepresentanteId)
+                && string.Equals(x.CodigoGestor.Trim(), gestor, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.RepresentanteId).Distinct().Order().ToArray();
+        Require(titularIds.Length > 0,
+            access.ConsultaGlobalClientes
+                ? "El gestor del cliente en OPERSAB no tiene un titular de cartera activo en OrdenesOnline."
+                : "El cliente no pertenece a una cartera autorizada.",
+            access.ConsultaGlobalClientes ? 409 : 403);
         var instrument=await opersab.InstrumentoAsync(instrumento,ct);
         var now=clock.GetUtcNow().UtcDateTime;
         string? UnavailableReason(UsuarioRepresentanteInfo user)

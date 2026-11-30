@@ -244,6 +244,19 @@ Todos los endpoints exigen el permiso administrativo vigente, también validado 
 
 Se reutilizan GrupoRepresentante y GrupoRepresentanteMiembro sin cambios de esquema. El mapeo EF de GrupoRepresentante desactiva OUTPUT directo para guardar correctamente con el trigger existente TR_GrupoRepresentante_SinCiclos; no se elimina ese trigger. Referencia técnica: [EF Core: tablas con triggers y OUTPUT](https://learn.microsoft.com/en-us/ef/core/providers/sql-server/misc#savechanges-triggers-and-the-output-clause).
 
+## Gestión de representantes
+
+Las cuentas activas con `EsAdmin=1` pueden consultar, crear, editar y dar de baja representantes desde `/Clientes/gestion-representantes` y `/Representantes/gestion-representantes`.
+
+| Método | Ruta API | Operación |
+| --- | --- | --- |
+| GET | `/api/Representantes/administracion` | Listar cuentas activas e inactivas y obtener la revisión vigente |
+| POST | `/api/Representantes/administracion` | Crear con `Revision`, `Nombre`, `CorreoCorporativo`, `Dni` y `CodigoTrabajador` opcional |
+| POST / PUT | `/api/Representantes/administracion/{id}` | Editar los datos con la revisión vigente |
+| POST | `/api/Representantes/administracion/{id}/baja` | Desactivar el acceso con la revisión vigente |
+
+Las altas crean cuentas activas de representante. La contraseña inicial se cifra con `dbo.usp_EncryptText` y la persona configura su propia contraseña mediante «¿Olvidó su contraseña?». La baja desactiva el acceso y conserva la cuenta, sus asignaciones y referencias históricas. Los cambios se auditan en `RepresentanteConfiguracionAuditoria` y reutilizan el esquema existente de `UserRepresentante`.
+
 ## Módulo administrativo de reglas de responsables
 
 El menú **Reglas de responsables** está disponible exclusivamente para cuentas activas con EsAdmin=1, en `/Clientes/reglas-responsables` y `/Representantes/reglas-responsables`. Permite consultar por titular, RF/RV y acción (ENVIO_ORDEN o ENVIO_OPERACION), buscar por titular/responsable/ID y consultar versiones anteriores. Limpiar filtros restablece todos los criterios, historial y página. Los valores de las opciones RF/RV se asignan explícitamente para que elegirlos desde el dropdown aplique el filtro.

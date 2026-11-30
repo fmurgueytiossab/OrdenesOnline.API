@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using OrdenesOnline.Domain.DTO;
@@ -86,18 +87,81 @@ public sealed class RepresentantesConfiguracionRepository(AppDbContext db, TimeP
                 old=before.Usuarios.Single(x=>x.RepresentanteId==c.RepresentanteId);
                 u.Activo=c.Activo;
                 // Nunca serializar la entidad UserRepresentante, que contiene Password.
-                updated=new {u.RepresentanteId,u.Activo};break;
+                updated=new {u.RepresentanteId,u.Activo};
+                if (!u.Activo) await RevokePasswordResetAsync(u.RepresentanteId, ct);
+                break;
+            case "alta-usuario":
+            case "editar-usuario":
+                var user = await SaveIdentityAsync(c, ct);
+                old = before.Usuarios.SingleOrDefault(x => x.RepresentanteId == user.RepresentanteId);
+                updated = user;
+                if (old is UsuarioRepresentanteInfo previousUser && previousUser.CorreoCorporativo != user.CorreoCorporativo)
+                    await RevokePasswordResetAsync(user.RepresentanteId, ct);
+                break;
             default: throw new RepresentantesBusinessException("Operacion administrativa invalida.",400);
         }
         await db.SaveChangesAsync(ct);
         var key=updated switch {
             RepresentanteGestor x=>$"{x.RepresentanteId}:{x.CodigoGestor}", GrupoRepresentante x=>$"{x.GrupoId}",
             GrupoRepresentanteMiembro x=>$"{x.GrupoId}:{x.RepresentanteId}", RepresentantePerfilRenta x=>$"{x.RepresentanteId}:{x.TipoRenta}",
+            UsuarioRepresentanteInfo x=>$"{x.RepresentanteId}",
             ReglaResponsable x=>$"{x.ReglaId}", RepresentanteAusencia x=>$"{x.AusenciaId}", _=>$"{c.RepresentanteId}"};
         db.AuditoriaRepresentantes.Add(new(){ActorRepresentanteId=actorId,Entidad=c.Tipo,Clave=key,
             AntesJson=old is null?null:JsonSerializer.Serialize(old),DespuesJson=JsonSerializer.Serialize(new {Registro=updated,Solicitud=c}),FechaUtc=now});
         await db.SaveChangesAsync(ct);
     }
+
+    private async Task<UsuarioRepresentanteInfo> SaveIdentityAsync(CambioRepresentante change, CancellationToken ct)
+    {
+        Representante row;
+        if (change.Tipo == "alta-usuario")
+        {
+            row = new Representante { Password = await EncryptInitialPasswordAsync(ct) };
+            db.Representantes.Add(row);
+        }
+        else
+        {
+            row = await db.Representantes.FindAsync([change.RepresentanteId], ct)
+                ?? throw new RepresentantesBusinessException("Representante inexistente.", 404);
+        }
+
+        row.Nombre = change.Nombre;
+        row.CorreoCorporativo = change.CorreoCorporativo!;
+        row.Dni = change.Dni!;
+        row.CodigoTrabajador = change.CodigoTrabajador;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            throw new RepresentantesBusinessException("El correo corporativo, DNI o código de trabajador ya está registrado.");
+        }
+
+        return new(row.RepresentanteId, row.Nombre, row.CorreoCorporativo, row.Dni, row.CodigoTrabajador,
+            row.Activo, row.EsAdmin, row.EsExterno);
+    }
+
+    private async Task<byte[]> EncryptInitialPasswordAsync(CancellationToken ct)
+    {
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_EncryptText";
+        command.Parameters.Add(new SqlParameter("@TextToEncrypt", SqlDbType.NVarChar, -1)
+        {
+            Value = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+        });
+        var encrypted = new SqlParameter("@EncryptedText", SqlDbType.VarBinary, -1) { Direction = ParameterDirection.Output };
+        command.Parameters.Add(encrypted);
+        await command.ExecuteNonQueryAsync(ct);
+        return encrypted.Value as byte[] ?? throw new InvalidOperationException("No se pudo cifrar la contraseña inicial.");
+    }
+
+    private Task RevokePasswordResetAsync(int id, CancellationToken ct) => db.ActionTokens
+        .Where(token => token.UserId == id && token.Type == ActionTokenTypes.PasswordReset && !token.IsUsed && !token.IsRevoked)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(token => token.IsRevoked, true), ct);
+
     public async Task<IReadOnlyList<RepresentanteConfiguracionAuditoria>> AuditAsync(CancellationToken ct)=>
         await db.AuditoriaRepresentantes.AsNoTracking().OrderByDescending(x=>x.AuditoriaId).Take(200).ToListAsync(ct);
 }

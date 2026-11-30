@@ -294,14 +294,14 @@ public sealed class RepresentantesPersistenceTests
             var repository=new OpersabRepresentantesRepository(source);
             var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var confirmation=repository.ReadConsistentAsync(async ct=>{Assert.Equal("000003",await repository.GestorClienteAsync("000103",ct));entered.SetResult();await release.Task;return true;},default);
+            var confirmation=repository.ReadConsistentAsync(async ct=>{Assert.Equal("000003",(await repository.CarteraClienteAsync("000103",ct))?.Gestor);entered.SetResult();await release.Task;return true;},default);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await using var other=new SqlConnection(connection.ConnectionString);await other.OpenAsync();
             var update=Execute(other,"UPDATE dbo.clientes SET gestor='000006' WHERE cosabcli='000103'");
             try {Assert.NotSame(update,await Task.WhenAny(update,Task.Delay(150)));}
             finally{release.TrySetResult();}
             await Task.WhenAll(confirmation,update).WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal("000006",await repository.GestorClienteAsync("000103",default));
+            Assert.Equal("000006",(await repository.CarteraClienteAsync("000103",default))?.Gestor);
         });
     }
     private static Propuesta NewProposal()=>new(){Cosabcli="000103",Instrumento="ACCION",Cantidad=10,Tipo="Compra",TipoOrden="Limite",Precio=1,Vigencia="Hoy",Mercado="BVL"};
@@ -337,7 +337,7 @@ public sealed class RepresentantesPersistenceTests
         await WithDatabase(async connection=>
         {
             await Execute(connection,await DatabaseTestScripts.ReadCreate());await Setup(connection);
-            await Execute(connection,"UPDATE dbo.GrupoRepresentante SET PuedeConsultarTodosClientes=1 WHERE GrupoId=10; INSERT dbo.clientes VALUES('000701',NULL,'0'),('000702','','0'),('000703','999999','0'),('000704',NULL,'9');");
+            await Execute(connection,"UPDATE dbo.GrupoRepresentante SET PuedeConsultarTodosClientes=1 WHERE GrupoId=10; INSERT dbo.clientes VALUES('000701',NULL,'0'),('000702','      ','0'),('000703','999999','0'),('000704',NULL,'9');");
             await Execute(connection,"ALTER TABLE dbo.clientes ADD apepat varchar(50),apemat varchar(50),nombres varchar(50),emailcli varchar(100),nucel varchar(30),fg_mancomunado varchar(1),descli varchar(100); CREATE TABLE dbo.clientes_bloqueos(cosabcli varchar(6),glosa varchar(100));");
             await Execute(connection,"UPDATE dbo.clientes SET nombres='Cliente global',fg_mancomunado='N'; INSERT dbo.clientes_bloqueos VALUES('000701','Bloqueo conservado');");
             await using var db=Context(connection);await using var source=new OpersabDbContext(new DbContextOptionsBuilder<OpersabDbContext>().UseSqlServer(connection.ConnectionString).Options);
@@ -345,16 +345,30 @@ public sealed class RepresentantesPersistenceTests
             var result=await scope.GetAsync(1);
             Assert.True(result.ConsultaGlobalClientes);
             Assert.Contains("000701",result.Cosabcli);Assert.Contains("000702",result.Cosabcli);Assert.Contains("000703",result.Cosabcli);
-            Assert.DoesNotContain("000704",result.Cosabcli);Assert.False(result.PuedeCrear("000701"));Assert.False(result.PuedeIngresar("000703"));
+            Assert.DoesNotContain("000704",result.Cosabcli);
+            Assert.True(result.PuedeCrear("000701"));
+            Assert.True(result.PuedeCrear("000702"));
+            Assert.False(result.PuedeCrear("000703"));
+            Assert.False(result.PuedeCrear("000704"));
+            Assert.False(result.PuedeIngresar("000703"));
+            var portfolios = new OpersabRepresentantesRepository(source);
+            Assert.Null(Assert.IsType<CarteraClienteDTO>(await portfolios.CarteraClienteAsync("000701", default)).Gestor);
+            Assert.Equal("", (await portfolios.CarteraClienteAsync("000702", default))?.Gestor);
+            Assert.Null(await portfolios.CarteraClienteAsync("000704", default));
+            Assert.Null(await portfolios.CarteraClienteAsync("000705", default));
             var search=new ClienteService(new ClienteRepository(source),scope);
             var found=await search.Search(1,"Cliente global",50);
             Assert.Equal(ClienteSearchStatus.Success,found.Status);
             Assert.Contains(found.Items!,x=>x.Cosabcli=="000701"&&x.BloqueoMotivo=="Bloqueo conservado");
             Assert.Contains(found.Items!,x=>x.Cosabcli=="000702");Assert.Contains(found.Items!,x=>x.Cosabcli=="000703");
             Assert.DoesNotContain(found.Items!,x=>x.Cosabcli=="000704");
-            Assert.False((await scope.GetAsync(3)).ConsultaGlobalClientes);
+            var restricted = await scope.GetAsync(3);
+            Assert.False(restricted.ConsultaGlobalClientes);
+            Assert.False(restricted.PuedeCrear("000701"));
             await Execute(connection,"UPDATE dbo.GrupoRepresentanteMiembro SET Activo=0 WHERE GrupoId=10 AND RepresentanteId=1");
-            Assert.False((await scope.GetAsync(1)).ConsultaGlobalClientes);
+            var revoked = await scope.GetAsync(1);
+            Assert.False(revoked.ConsultaGlobalClientes);
+            Assert.False(revoked.PuedeCrear("000701"));
         });
     }
     private static AppDbContext Context(SqlConnection c)=>new(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(c.ConnectionString).Options);

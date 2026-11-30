@@ -1,0 +1,48 @@
+using System.IdentityModel.Tokens.Jwt;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using OrdenesOnline.Application.Services;
+using OrdenesOnline.Domain.DTO;
+
+namespace OrdenesOnline_API.Features.Authentication;
+
+[ApiController]
+[Authorize(Policy = "AdministrarRepresentantes")]
+[Route("api/Representantes/administracion")]
+[Tags("Gestión de representantes")]
+public sealed class AdministracionRepresentantesController(RepresentantesConfiguracionService service) : ControllerBase
+{
+    private int Actor => int.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var id) ? id
+        : throw new RepresentantesBusinessException("Identidad autenticada inválida.", 401);
+
+    [HttpGet]
+    public async Task<AdministracionRepresentantesDTO> Listar(CancellationToken ct) =>
+        Project(Actor, await service.AdminReadAsync(Actor, ct));
+
+    [HttpPost]
+    public Task<AdministracionRepresentantesDTO> Crear([FromBody] GuardarRepresentanteRequest request, CancellationToken ct) =>
+        Guardar("alta-usuario", 0, request, ct);
+
+    [HttpPost("{representanteId:int}")]
+    [HttpPut("{representanteId:int}")]
+    public Task<AdministracionRepresentantesDTO> Editar(int representanteId, [FromBody] GuardarRepresentanteRequest request,
+        CancellationToken ct) => Guardar("editar-usuario", representanteId, request, ct);
+
+    [HttpPost("{representanteId:int}/baja")]
+    public async Task<AdministracionRepresentantesDTO> DarDeBaja(int representanteId, [FromBody] RevisionRepresentantesRequest request,
+        CancellationToken ct) => Project(Actor, await service.ChangeAsync(Actor, new CambioRepresentante
+        {
+            Tipo = "usuario", RepresentanteId = representanteId, Revision = request.Revision, Activo = false
+        }, ct));
+
+    private async Task<AdministracionRepresentantesDTO> Guardar(string tipo, int representanteId, GuardarRepresentanteRequest request,
+        CancellationToken ct) => Project(Actor, await service.ChangeAsync(Actor, new CambioRepresentante
+        {
+            Tipo = tipo, RepresentanteId = representanteId, Revision = request.Revision,
+            Nombre = request.Nombre, CorreoCorporativo = request.CorreoCorporativo, Dni = request.Dni,
+            CodigoTrabajador = request.CodigoTrabajador
+        }, ct));
+
+    private static AdministracionRepresentantesDTO Project(int actor, ConfiguracionRepresentantes config) =>
+        new(config.Revision, actor, config.Usuarios.OrderBy(u => u.Nombre).ThenBy(u => u.RepresentanteId).ToArray());
+}

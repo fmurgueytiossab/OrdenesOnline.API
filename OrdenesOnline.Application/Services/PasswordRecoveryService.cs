@@ -36,15 +36,13 @@ public sealed class PasswordRecoveryService
         string email,
         CancellationToken cancellationToken = default)
     {
-        var representante = await _representanteService.GetByEmail(email, cancellationToken);
-        if (representante is null)
+        var reset = await _representanteService.CreatePasswordResetTokenAsync(email, cancellationToken);
+        if (reset is null)
         {
             return;
         }
 
-        var token = await _actionTokenService.CreatePasswordResetTokenAsync(
-            representante.RepresentanteId,
-            cancellationToken);
+        var (userId, token) = reset.Value;
         var link = $"{_frontendUrl}/change-password?token={Uri.EscapeDataString(token.Value)}";
         var safeLink = WebUtility.HtmlEncode(link);
         var html = $"""
@@ -65,7 +63,7 @@ public sealed class PasswordRecoveryService
             _logger.LogError(
                 exception,
                 "No se pudo enviar el correo de recuperación para el representante {RepresentanteId}.",
-                representante.RepresentanteId);
+                userId);
         }
     }
 

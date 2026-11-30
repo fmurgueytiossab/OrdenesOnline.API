@@ -15,7 +15,7 @@ public interface IOpersabRepresentantesRepository
     Task<T> ReadConsistentAsync<T>(Func<CancellationToken,Task<T>> action,CancellationToken ct);
     Task<IReadOnlyList<GestorCatalogoDTO>> GestoresAsync(CancellationToken ct);
     Task<InstrumentoRentaDTO> InstrumentoAsync(string instrumento, CancellationToken ct);
-    Task<string?> GestorClienteAsync(string cosabcli, CancellationToken ct);
+    Task<CarteraClienteDTO?> CarteraClienteAsync(string cosabcli, CancellationToken ct);
 }
 public interface IPropuestaResponsablesService
 {

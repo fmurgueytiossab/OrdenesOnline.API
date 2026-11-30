@@ -29,6 +29,9 @@ public sealed class CambioRepresentante
     public int Id { get; set; }
     public int RepresentanteId { get; set; }
     [StringLength(100)] public string Nombre { get; set; } = "";
+    [StringLength(100)] public string? CorreoCorporativo { get; set; }
+    [StringLength(8)] public string? Dni { get; set; }
+    [StringLength(4)] public string? CodigoTrabajador { get; set; }
     [StringLength(6)] public string CodigoGestor { get; set; } = "";
     public int? GrupoPadreId { get; set; }
     public bool? PuedeConsultarTodosClientes { get; set; }
@@ -54,6 +57,7 @@ public sealed record ResponsablesPropuestaDTO(string TipoRenta, string Revision,
 public sealed record SeleccionResponsables(int? TitularRepresentanteId, int? ResponsableOrdenRepresentanteId,
     int? ResponsableOperacionRepresentanteId, string? ModalidadReferencia, string? RevisionResponsables);
 public sealed record GestorCatalogoDTO(string Codigo, string Nombre);
+public sealed record CarteraClienteDTO(string? Gestor);
 public sealed record DisponibilidadRepresentanteDTO(int RepresentanteId,string Nombre,bool Activo,bool Disponible);
 public sealed record InstrumentoRentaDTO(string Mnemo, string Tival, string? Renta);
 public sealed class RepresentantesBusinessException(string message, int statusCode = 409) : Exception(message)

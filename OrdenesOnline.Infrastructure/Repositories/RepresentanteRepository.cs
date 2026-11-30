@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using OrdenesOnline.Domain.DTO;
 using OrdenesOnline.Domain.entities;
@@ -80,18 +79,21 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
         string password,
         CancellationToken cancellationToken = default)
     {
+        // Los procedimientos de cuenta heredados limitan el correo a 50 caracteres y la clave descifrada a 20.
         var results = await _context.Set<PasswordValidationResult>()
-            .FromSqlRaw(
-                "EXEC usp_isValidRepresentantePassword @correo, @password",
-                new SqlParameter("@correo", correo),
-                new SqlParameter("@password", password))
+            .FromSqlInterpolated($"""
+                DECLARE @id int, @encrypted varbinary(max), @decrypted nvarchar(max);
+                SELECT @id = RepresentanteId, @encrypted = [Password]
+                FROM dbo.UserRepresentante WHERE Correo_Corporativo = {correo} AND Activo = 1;
+                IF @id IS NOT NULL
+                    EXEC dbo.usp_DecryptText @encrypted, @decrypted OUTPUT;
+                SELECT CASE WHEN @decrypted = {password} THEN 1 ELSE 0 END AS IsValid, @id AS RepresentanteId
+                WHERE @id IS NOT NULL;
+                """)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
-        var result = results.FirstOrDefault();
-        if (result is not null && !await _context.Representantes.AsNoTracking()
-                .AnyAsync(x=>x.RepresentanteId==result.RepresentanteId&&x.Activo,cancellationToken)) return null;
-        return result;
+        return results.FirstOrDefault();
     }
 
     public async Task<bool> UpdatePassword(
@@ -99,9 +101,13 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
         string password,
         CancellationToken cancellationToken = default)
     {
-        var rowsAffected = await _context.Database.ExecuteSqlRawAsync(
-            "EXEC usp_updateRepresentantePassword @correo, @password",
-            [new SqlParameter("@correo", correo), new SqlParameter("@password", password)],
+        var rowsAffected = await _context.Database.ExecuteSqlInterpolatedAsync($"""
+            DECLARE @encrypted varbinary(max);
+            EXEC dbo.usp_EncryptText {password}, @encrypted OUTPUT;
+            IF @encrypted IS NULL THROW 51106, 'No se pudo cifrar la contraseña.', 1;
+            UPDATE dbo.UserRepresentante SET [Password] = @encrypted
+            WHERE Correo_Corporativo = {correo} AND Activo = 1;
+            """,
             cancellationToken);
 
         return rowsAffected > 0;
@@ -110,5 +116,5 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
     public Task<Representante?> GetByEmail(string email, CancellationToken cancellationToken = default) =>
         _context.Representantes
             .AsNoTracking()
-            .FirstOrDefaultAsync(user => user.CorreoCorporativo == email, cancellationToken);
+            .FirstOrDefaultAsync(user => user.Activo && user.CorreoCorporativo == email, cancellationToken);
 }

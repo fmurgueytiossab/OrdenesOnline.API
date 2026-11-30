@@ -18,8 +18,9 @@ public sealed class OpersabRepresentantesRepository(OpersabDbContext db) : IOper
     // Tipos y longitudes comprobados en OPERSAB; no se agregan tablas a esa base.
     public async Task<IReadOnlyList<GestorCatalogoDTO>> GestoresAsync(CancellationToken ct)=>
         await db.Database.SqlQuery<GestorCatalogoDTO>($"SELECT DISTINCT RTRIM(gestor) Codigo,RTRIM(nombre) Nombre FROM dbo.gestor WHERE estado<>'9'").ToListAsync(ct);
-    public async Task<string?> GestorClienteAsync(string cosabcli,CancellationToken ct)=>
-        await db.Clientes.AsNoTracking().Where(x=>x.Cosabcli==cosabcli&&x.Estado!="9").Select(x=>x.Gestor).SingleOrDefaultAsync(ct);
+    public Task<CarteraClienteDTO?> CarteraClienteAsync(string cosabcli,CancellationToken ct)=>
+        db.Clientes.AsNoTracking().Where(x=>x.Cosabcli==cosabcli&&x.Estado!="9")
+            .Select(x=>new CarteraClienteDTO(x.Gestor == null ? null : x.Gestor.Trim())).SingleOrDefaultAsync(ct);
     public async Task<InstrumentoRentaDTO> InstrumentoAsync(string instrumento,CancellationToken ct)
     {
         var values=await db.Valores.AsNoTracking().Where(x=>x.Mnemo==instrumento&&x.Estado!="9")

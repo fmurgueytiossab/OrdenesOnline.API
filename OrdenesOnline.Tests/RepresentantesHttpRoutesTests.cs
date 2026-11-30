@@ -10,6 +10,7 @@ public sealed class RepresentantesHttpRoutesTests
     [InlineData(typeof(GruposRepresentantesController), "Update", "{grupoId:int}")]
     [InlineData(typeof(GruposRepresentantesController), "Member", "{grupoId:int}/miembros/{representanteId:int}")]
     [InlineData(typeof(ReglasResponsablesAdministracionController), "Save", "{titularId:int}/{renta}/{accion}")]
+    [InlineData(typeof(AdministracionRepresentantesController), "Editar", "{representanteId:int}")]
     public void AdministrativeWritesSupportPostWithoutRemovingPutOrAdminAuthorization(Type controller, string methodName, string route)
     {
         var method=controller.GetMethod(methodName)!;

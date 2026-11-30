@@ -112,6 +112,52 @@ public sealed class RepresentantesConfiguracionTests
         var ex=await Assert.ThrowsAsync<RepresentantesBusinessException>(()=>f.Service.SaveAsync(1,new(){Cosabcli="000123",Instrumento="ACCION"},new(3,2,5,"Inmediata",options.Revision),default));
         Assert.Equal(403,ex.StatusCode);Assert.Empty(f.Proposals.Saved);
     }
+    [Fact]
+    public async Task GlobalRepresentativeCreatesForUnassignedClientUsingTheirOwnRules()
+    {
+        var f = new Fixture();
+        f.Config.Grupos.Single(g => g.GrupoId == 30).PuedeConsultarTodosClientes = true;
+        f.Opersab.Cartera = new(null);
+
+        var options = await f.Service.GetAsync(3, "000123", "ACCION", default);
+        var titular = Assert.Single(options.Titulares);
+        Assert.Equal(3, titular.RepresentanteId);
+        Assert.True(titular.PuedeCrear);
+        Assert.Null(titular.Error);
+        Assert.Equal(2, Assert.Single(titular.Orden).RepresentanteId);
+
+        var proposal = new Propuesta { Cosabcli = "000123", Instrumento = "ACCION" };
+        var selection = new SeleccionResponsables(3, 2, 5, "Manual", options.Revision);
+        f.Opersab.Cartera = new("000003");
+        var stale = await Assert.ThrowsAsync<RepresentantesBusinessException>(
+            () => f.Service.SaveAsync(3, proposal, selection, default));
+        Assert.Equal(409, stale.StatusCode);
+        Assert.Empty(f.Proposals.Saved);
+
+        f.Opersab.Cartera = new(null);
+        await f.Service.SaveAsync(3, proposal, selection, default);
+        Assert.Same(proposal, Assert.Single(f.Proposals.Saved));
+        Assert.Equal(3, proposal.CreadoPorRepresentanteId);
+        Assert.Equal(3, proposal.TitularRepresentanteId);
+        Assert.Equal(2, proposal.ResponsableOrdenRepresentanteId);
+        Assert.Equal(5, proposal.ResponsableOperacionRepresentanteId);
+    }
+
+    [Theory]
+    [InlineData(false, true, null, 403)]
+    [InlineData(true, false, null, 403)]
+    [InlineData(true, true, "999999", 409)]
+    public async Task OnlyVisibleExistingClientsWithoutAGestorUseTheCreatorAsOwner(
+        bool global, bool clientExists, string? gestor, int expectedStatus)
+    {
+        var f = new Fixture();
+        f.Config.Grupos.Single(g => g.GrupoId == 30).PuedeConsultarTodosClientes = global;
+        f.Opersab.Cartera = clientExists ? new(gestor) : null;
+
+        var error = await Assert.ThrowsAsync<RepresentantesBusinessException>(
+            () => f.Service.GetAsync(3, "000123", "ACCION", default));
+        Assert.Equal(expectedStatus, error.StatusCode);
+    }
     [Fact] public async Task AvailabilityIsRevalidatedBetweenOptionsAndConfirmation()
     {
         var f=new Fixture();var options=await f.Service.GetAsync(3,"000123","ACCION",default);
@@ -169,7 +215,8 @@ public sealed class RepresentantesConfiguracionTests
     private sealed class Fixture
     {
         public ConfiguracionRepresentantes Config=Configuration();public ProposalFake Proposals=new();
-        public RepresentantesConfiguracionService Service=>new(new ConfigFake(Config),new OpersabFake(),Proposals,
+        public OpersabFake Opersab { get; } = new();
+        public RepresentantesConfiguracionService Service=>new(new ConfigFake(Config),Opersab,Proposals,
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Representantes:UsarGestoresExplicitos","true"}}).Build(),TimeProvider.System);
     }
     internal sealed class ConfigFake(ConfiguracionRepresentantes config):IRepresentantesConfiguracionRepository
@@ -181,8 +228,9 @@ public sealed class RepresentantesConfiguracionTests
     }
     internal sealed class OpersabFake:IOpersabRepresentantesRepository
     {
+        public CarteraClienteDTO? Cartera { get; set; } = new("000003");
         public Task<T> ReadConsistentAsync<T>(Func<CancellationToken,Task<T>> action,CancellationToken ct)=>action(ct);
-        public Task<string?> GestorClienteAsync(string code,CancellationToken ct)=>Task.FromResult<string?>("000003");
+        public Task<CarteraClienteDTO?> CarteraClienteAsync(string code,CancellationToken ct)=>Task.FromResult(Cartera);
         public Task<InstrumentoRentaDTO> InstrumentoAsync(string instrument,CancellationToken ct)=>Task.FromResult(new InstrumentoRentaDTO(instrument,instrument=="BONO"?"9":"1",instrument=="BONO"?"RF":"RV"));
         public Task<IReadOnlyList<GestorCatalogoDTO>> GestoresAsync(CancellationToken ct)=>Task.FromResult<IReadOnlyList<GestorCatalogoDTO>>([new("000003","Gestor")]);
     }
