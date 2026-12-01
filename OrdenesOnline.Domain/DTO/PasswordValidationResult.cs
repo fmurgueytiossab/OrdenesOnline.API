@@ -8,5 +8,6 @@ namespace OrdenesOnline.Domain.DTO
     {
         public int IsValid { get; set; }
         public int RepresentanteId { get; set; }
+        public long RevisionEstado { get; set; }
     }
 }

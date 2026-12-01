@@ -13,5 +13,6 @@ public interface IPropuestaSeguimientoRepository
     // Devuelve las órdenes que el representante puede cancelar por su rol.
     Task<PropuestaSeguimientoSnapshot> GetAsync(
         int representanteId,
+        DateTime startUtc, DateTime endUtc,
         CancellationToken cancellationToken = default);
 }

@@ -8,6 +8,7 @@ namespace OrdenesOnline.Application.Services;
 
 public sealed class TokenService
 {
+    public const string RevisionEstadoClaim = "account_state_revision";
     private const string TokenUseClaim = "token_use";
     private const string AccessTokenUse = "access";
 
@@ -31,10 +32,7 @@ public sealed class TokenService
         _accessTokenMinutes = GetPositiveInt(configuration, "Jwt:AccessTokenMinutes", 30);
     }
 
-    public string GenerateAccessToken(string email, int userId) =>
-        GenerateToken(email, userId, _accessAudience, AccessTokenUse, _accessTokenMinutes);
-
-    private string GenerateToken(string email, int userId, string audience, string tokenUse, int lifetimeMinutes)
+    public string GenerateAccessToken(string email, int userId, long revisionEstado)
     {
         var now = DateTime.UtcNow;
         var claims = new[]
@@ -43,15 +41,16 @@ public sealed class TokenService
             new Claim(JwtRegisteredClaimNames.Email, email),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
             new Claim(JwtRegisteredClaimNames.Iat, EpochTime.GetIntDate(now).ToString(), ClaimValueTypes.Integer64),
-            new Claim(TokenUseClaim, tokenUse)
+            new Claim(TokenUseClaim, AccessTokenUse),
+            new Claim(RevisionEstadoClaim, revisionEstado.ToString(), ClaimValueTypes.Integer64)
         };
 
         var token = new JwtSecurityToken(
             issuer: _issuer,
-            audience: audience,
+            audience: _accessAudience,
             claims: claims,
             notBefore: now,
-            expires: now.AddMinutes(lifetimeMinutes),
+            expires: now.AddMinutes(_accessTokenMinutes),
             signingCredentials: new SigningCredentials(_signingKey, SecurityAlgorithms.HmacSha256));
 
         return new JwtSecurityTokenHandler().WriteToken(token);

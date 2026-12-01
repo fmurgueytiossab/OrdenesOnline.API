@@ -39,7 +39,7 @@ public sealed class RepresentanteController : ControllerBase
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        var token = _tokenService.GenerateAccessToken(email, result.RepresentanteId);
+        var token = _tokenService.GenerateAccessToken(email, result.RepresentanteId, result.RevisionEstado);
         return Ok(new LoginResponse(true, result.RepresentanteId, token));
     }
 

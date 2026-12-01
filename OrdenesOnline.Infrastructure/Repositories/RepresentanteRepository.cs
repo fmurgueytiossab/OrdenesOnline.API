@@ -82,12 +82,19 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
         // Los procedimientos de cuenta heredados limitan el correo a 50 caracteres y la clave descifrada a 20.
         var results = await _context.Set<PasswordValidationResult>()
             .FromSqlInterpolated($"""
-                DECLARE @id int, @encrypted varbinary(max), @decrypted nvarchar(max);
-                SELECT @id = RepresentanteId, @encrypted = [Password]
-                FROM dbo.UserRepresentante WHERE Correo_Corporativo = {correo} AND Activo = 1;
+                DECLARE @id int, @encrypted varbinary(max), @decrypted nvarchar(max), @revisionEstado bigint;
+                SELECT @id = u.RepresentanteId, @encrypted = u.[Password], @revisionEstado = COALESCE(a.AuditoriaId, 0)
+                FROM dbo.UserRepresentante u WITH (HOLDLOCK)
+                OUTER APPLY (
+                    SELECT TOP (1) AuditoriaId FROM dbo.RepresentanteConfiguracionAuditoria
+                    WHERE Entidad = 'usuario' AND Clave = CONVERT(varchar(80), u.RepresentanteId)
+                    ORDER BY AuditoriaId DESC
+                ) a
+                WHERE u.Correo_Corporativo = {correo} AND u.Activo = 1;
                 IF @id IS NOT NULL
                     EXEC dbo.usp_DecryptText @encrypted, @decrypted OUTPUT;
-                SELECT CASE WHEN @decrypted = {password} THEN 1 ELSE 0 END AS IsValid, @id AS RepresentanteId
+                SELECT CASE WHEN @decrypted = {password} THEN 1 ELSE 0 END AS IsValid, @id AS RepresentanteId,
+                    @revisionEstado AS RevisionEstado
                 WHERE @id IS NOT NULL;
                 """)
             .AsNoTracking()

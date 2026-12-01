@@ -29,10 +29,17 @@ public sealed class AdministracionRepresentantesController(RepresentantesConfigu
         CancellationToken ct) => Guardar("editar-usuario", representanteId, request, ct);
 
     [HttpPost("{representanteId:int}/baja")]
-    public async Task<AdministracionRepresentantesDTO> DarDeBaja(int representanteId, [FromBody] RevisionRepresentantesRequest request,
+    public Task<AdministracionRepresentantesDTO> DarDeBaja(int representanteId, [FromBody] RevisionRepresentantesRequest request,
+        CancellationToken ct) => CambiarEstado(representanteId, request.Revision, false, ct);
+
+    [HttpPost("{representanteId:int}/reactivar")]
+    public Task<AdministracionRepresentantesDTO> Reactivar(int representanteId, [FromBody] RevisionRepresentantesRequest request,
+        CancellationToken ct) => CambiarEstado(representanteId, request.Revision, true, ct);
+
+    private async Task<AdministracionRepresentantesDTO> CambiarEstado(int representanteId, string revision, bool activo,
         CancellationToken ct) => Project(Actor, await service.ChangeAsync(Actor, new CambioRepresentante
         {
-            Tipo = "usuario", RepresentanteId = representanteId, Revision = request.Revision, Activo = false
+            Tipo = "usuario", RepresentanteId = representanteId, Revision = revision, Activo = activo
         }, ct));
 
     private async Task<AdministracionRepresentantesDTO> Guardar(string tipo, int representanteId, GuardarRepresentanteRequest request,

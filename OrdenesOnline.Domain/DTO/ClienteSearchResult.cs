@@ -39,7 +39,7 @@ public sealed record ClienteSearchResult(
                 .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Select(value => value!.Trim()));
 
-    private static IReadOnlyList<string> ParseEmails(string? value) =>
+    public static IReadOnlyList<string> ParseEmails(string? value) =>
         string.IsNullOrWhiteSpace(value)
             ? []
             : value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

@@ -32,7 +32,9 @@ public sealed class PropuestaClienteController : ControllerBase
     public async Task<ActionResult<PropuestaSeguimientoPage>> GetTracking(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = PropuestaSeguimientoService.DefaultPageSize,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] DateOnly? desde = null,
+        [FromQuery] DateOnly? hasta = null)
     {
         var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
         if (!int.TryParse(subject, out var representanteId))
@@ -46,13 +48,19 @@ public sealed class PropuestaClienteController : ControllerBase
             representanteId,
             page,
             pageSize,
-            cancellationToken);
+            cancellationToken,
+            desde,
+            hasta);
 
         return result.Status switch
         {
             PropuestaSeguimientoStatus.InvalidPagination => Problem(
                 title: "La paginación indicada no es válida.",
                 detail: $"La página debe ser mayor que cero y pageSize debe estar entre 1 y {PropuestaSeguimientoService.MaximumPageSize}.",
+                statusCode: StatusCodes.Status400BadRequest),
+            PropuestaSeguimientoStatus.InvalidDates => Problem(
+                title: "El período indicado no es válido.",
+                detail: "Comprueba que las fechas sean válidas y que Hasta sea igual o posterior a Desde.",
                 statusCode: StatusCodes.Status400BadRequest),
             PropuestaSeguimientoStatus.RepresentanteNotFound => Problem(
                 title: "El usuario autenticado ya no existe.",

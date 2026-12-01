@@ -12,11 +12,12 @@ public sealed class TokenServiceTests
         var service = CreateService();
         var handler = new JwtSecurityTokenHandler();
 
-        var access = handler.ReadJwtToken(service.GenerateAccessToken("persona@example.com", 42));
+        var access = handler.ReadJwtToken(service.GenerateAccessToken("persona@example.com", 42, 13));
 
         Assert.Contains("ClientesFrontend", access.Audiences);
         Assert.Equal("access", access.Claims.Single(claim => claim.Type == "token_use").Value);
         Assert.Equal("42", access.Subject);
+        Assert.Equal("13", access.Claims.Single(claim => claim.Type == TokenService.RevisionEstadoClaim).Value);
     }
 
     private static TokenService CreateService()

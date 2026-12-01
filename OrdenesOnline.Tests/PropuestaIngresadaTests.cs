@@ -54,7 +54,7 @@ public sealed class PropuestaIngresadaTests
     {
         public Task<CancelarPropuestaStatus> CancelarAsync(int representanteId, int propuestaId,
             Func<SobreParaCancelar, CancellationToken, Task> cancelarSobre, CancellationToken ct) => throw new NotSupportedException();
-        public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, CancellationToken ct = default) =>
+        public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, DateTime startUtc, DateTime endUtc, CancellationToken ct = default) =>
             Task.FromResult(new PropuestaSeguimientoSnapshot(true, []));
         public Task<MarcarPropuestaIngresadaStatus> MarkEnteredAsync(int id, int proposal, CancellationToken ct = default) =>
             Task.FromResult(status);

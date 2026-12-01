@@ -42,7 +42,8 @@ Los secretos no deben guardarse en `appsettings*.json`. Para desarrollo se usa e
 ```powershell
 dotnet user-secrets set "Jwt:Key" "<clave-de-al-menos-32-bytes>" --project OrdenesOnline-API
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<cadena>" --project OrdenesOnline-API
-dotnet user-secrets set "ConnectionStrings:Opersab" "<cadena>" --project OrdenesOnline-API
+dotnet user-secrets set "ConnectionStrings:REPLISAB" "<cadena de lectura>" --project OrdenesOnline-API
+dotnet user-secrets set "ConnectionStrings:OPERSAB" "<cadena de contactos>" --project OrdenesOnline-API
 dotnet user-secrets set "App:ZapierWebhookUrl" "<url>" --project OrdenesOnline-API
 dotnet user-secrets set "Email:From" "<correo>" --project OrdenesOnline-API
 dotnet user-secrets set "Email:User" "<usuario>" --project OrdenesOnline-API
@@ -54,7 +55,8 @@ Test y Producción deben recibir secretos desde el sistema de despliegue. En var
 ```text
 Jwt__Key
 ConnectionStrings__DefaultConnection
-ConnectionStrings__Opersab
+ConnectionStrings__REPLISAB
+ConnectionStrings__OPERSAB
 App__ZapierWebhookUrl
 App__ClientesFrontendUrl
 Email__From
@@ -63,6 +65,28 @@ Email__Pass
 ```
 
 Las credenciales que estuvieron versionadas deben rotarse aunque ya no aparezcan en los archivos actuales, porque siguen existiendo en el historial de Git.
+
+`ConnectionStrings__REPLISAB` apunta a la réplica y alimenta las consultas existentes de clientes, carteras, valores, firmantes y seguimiento. `ConnectionStrings__OPERSAB` apunta a la base operativa y se usa para consultar y guardar los contactos de **Mis clientes**. Para ese módulo la cuenta SQL necesita lectura en `dbo.clientes` y permiso de actualización en `emailcli` y `nucel`. `ConnectionStrings__DefaultConnection` mantiene DATAWEB para autenticación, configuración y propuestas.
+
+## Mis clientes
+
+Disponible en `/Clientes/mis-clientes` para representantes activos. La consulta está paginada y admite buscar por nombre, apellido o código. Para los clientes naturales se muestran `nombres`, `apepat` y `apemat`. Las cuentas con `fg_mancomunado` en `S` o `M` muestran `descli`.
+
+| Método | Ruta | Uso |
+| --- | --- | --- |
+| GET | `/api/Cliente/mis-clientes` | Consulta paginada con `q`, `page` y `pageSize` |
+| GET | `/api/Cliente/mis-clientes/paises-telefono` | Países y territorios con prefijo internacional |
+| POST | `/api/Cliente/mis-clientes/{cosabcli}/contacto` | Actualiza `correos`, `celular` o ambos con la `revision` vigente |
+
+La edición se autoriza por cartera en el servidor. Las carteras que llegan únicamente por consulta global se muestran como **Solo consulta**. La API comprueba el gestor y el estado del cliente en OPERSAB al guardar. Una revisión antigua devuelve `409`.
+
+`dbo.clientes.emailcli` guarda la lista separada por `;` y admite 400 caracteres. `dbo.clientes.nucel` guarda un solo celular principal en formato internacional y admite 15 caracteres incluido `+`. El formulario acepta el número local con su país y también entradas internacionales como `001…` o `+001…` para el prefijo `+1`. Si el resultado supera el límite de `nucel`, la API muestra un error y conserva el valor existente. Se normalizan los celulares editados. Los datos históricos conservan sus valores hasta que se guarden cambios en el contacto correspondiente.
+
+En la solicitud de actualización, omitir `correos` o `celular` conserva ese campo. `correos: []` limpia la lista y `celular` con `numero: ""` limpia el celular. Los contactos de cuentas mancomunadas se guardan en la misma fila de `dbo.clientes`.
+
+Los correos nuevos o modificados se validan individualmente. La API consulta el DNS configurado en el servidor para comprobar que el dominio tenga una ruta de correo. La comprobación del buzón individual requiere confirmación del destinatario.
+
+El editor reconoce los prefijos internacionales y las variantes de OPERSAB `051`, `51` y `511` con un celular peruano de nueve dígitos. Para `511` seguido de un móvil antiguo de Lima o Callao de ocho dígitos, ofrece una conversión por confirmar basada en el [cambio de numeración de 2008](https://www.regionpiura.gob.pe/documentos/aumento_digito.pdf#page=1). El valor original sigue visible en el editor y la conversión se aplica cuando el representante guarda el cambio.
 
 ## Tokens
 

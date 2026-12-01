@@ -55,6 +55,7 @@ public sealed class PropuestaSeguimientoRepository : IPropuestaSeguimientoReposi
 
     public async Task<PropuestaSeguimientoSnapshot> GetAsync(
         int representanteId,
+        DateTime startUtc, DateTime endUtc,
         CancellationToken cancellationToken = default)
     {
         var representante = await _appContext.Representantes.AsNoTracking()
@@ -64,10 +65,9 @@ public sealed class PropuestaSeguimientoRepository : IPropuestaSeguimientoReposi
         if (representante is null)
             return new(false, []);
 
-        var (start, end) = PropuestaTrackingDay.GetUtcRange(DateTimeOffset.UtcNow);
         // Las propuestas anteriores a los roles guardaban el nombre y correo del creador.
         var proposals = await _appContext.Propuestas.AsNoTracking()
-            .Where(p => p.FechaRegistro >= start && p.FechaRegistro < end
+            .Where(p => p.FechaRegistro >= startUtc && p.FechaRegistro < endUtc
                 && (p.CreadoPorRepresentanteId == representanteId
                     || p.ResponsableOperacionRepresentanteId == representanteId
                     || p.TitularRepresentanteId == representanteId

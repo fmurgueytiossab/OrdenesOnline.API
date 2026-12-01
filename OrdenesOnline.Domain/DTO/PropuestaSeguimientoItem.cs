@@ -23,7 +23,9 @@ public sealed record PropuestaSeguimientoItem(
     int? IngresadoPorRepresentanteId = null,string? NombreIngresadoPor = null,DateTime? FechaIngresoUtc = null,
     bool PuedeCancelar = false,
     string? NombreCreador = null,
-    string? NombreCanceladoPor = null);
+    string? NombreCanceladoPor = null,
+    decimal? Monto = null,
+    string? Moneda = null);
 
 public sealed record PropuestaSeguimientoPage(
     IReadOnlyList<PropuestaSeguimientoItem> Items,

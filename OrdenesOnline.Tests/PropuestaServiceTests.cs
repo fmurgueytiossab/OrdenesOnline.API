@@ -6,6 +6,7 @@ using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 using OrdenesOnline.Tests.TestDoubles;
 using System.Net;
+using System.Text.Json;
 
 namespace OrdenesOnline.Tests;
 
@@ -88,13 +89,35 @@ public sealed class PropuestaServiceTests
         Assert.Equal(1, propuestaRepository.AddCalls);
     }
 
+    [Fact]
+    public async Task CompraPorMontoDesdeRepresentantesNotificaElTopeConLaMonedaDelTicker()
+    {
+        var proposals = new FakePropuestaRepository();
+        var webhook = new StubHttpMessageHandler(HttpStatusCode.OK);
+        var service = CreateService(proposals, new FakeRepresentanteRepository(), HttpStatusCode.OK, webhook: webhook);
+        var request = CreateRequest();
+        request.Cantidad = 0;
+        request.Monto = 4000m;
+
+        var result = await service.Create(7, request);
+
+        Assert.Equal(CreatePropuestaStatus.Created, result.Status);
+        Assert.True(result.NotificationDelivered);
+        Assert.Equal(4000m, proposals.SavedProposal!.Monto);
+        using var payload = JsonDocument.Parse(webhook.Payload!);
+        Assert.Equal(0, payload.RootElement.GetProperty("cantidad").GetInt32());
+        Assert.Equal(4000m, payload.RootElement.GetProperty("montoMaximo").GetDecimal());
+        Assert.Equal("PEN", payload.RootElement.GetProperty("moneda").GetString());
+    }
+
     private static PropuestaService CreateService(
         IPropuestaRepository propuestaRepository,
         IRepresentanteRepository representanteRepository,
         HttpStatusCode zapierStatus,
         string utc = "2026-09-07T15:00:00Z",
         string? zapierWebhookUrl = "https://example.test/webhook",
-        ConfiguracionRepresentantes? membershipConfiguration = null)
+        ConfiguracionRepresentantes? membershipConfiguration = null,
+        StubHttpMessageHandler? webhook = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -102,7 +125,7 @@ public sealed class PropuestaServiceTests
                 ["App:ZapierWebhookUrl"] = zapierWebhookUrl
             })
             .Build();
-        var httpClient = new HttpClient(new StubHttpMessageHandler(zapierStatus));
+        var httpClient = new HttpClient(webhook ?? new StubHttpMessageHandler(zapierStatus));
         var zapierService = new ZapierService(httpClient, configuration);
 
         return new PropuestaService(
@@ -111,7 +134,8 @@ public sealed class PropuestaServiceTests
             zapierService,
             NullLogger<PropuestaService>.Instance,
             new MarketHoursService(configuration, new FixedTimeProvider(utc)),
-            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()));
+            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()),
+            new ValorService(new FakeValorRepository("01")));
     }
 
     private static PropuestaCreateRequest CreateRequest() => new()
@@ -129,11 +153,13 @@ public sealed class PropuestaServiceTests
     private sealed class FakePropuestaRepository : IPropuestaRepository
     {
         public int AddCalls { get; private set; }
+        public Propuesta? SavedProposal { get; private set; }
 
         public Task AddAsync(Propuesta propuesta, CancellationToken cancellationToken = default)
         {
             AddCalls++;
             propuesta.PropuestaId = 123;
+            SavedProposal = propuesta;
             return Task.CompletedTask;
         }
 
@@ -193,15 +219,19 @@ public sealed class PropuestaServiceTests
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         private readonly HttpStatusCode _statusCode;
+        public string? Payload { get; private set; }
 
         public StubHttpMessageHandler(HttpStatusCode statusCode)
         {
             _statusCode = statusCode;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(_statusCode));
+            CancellationToken cancellationToken)
+        {
+            if (request.Content is not null) Payload = await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(_statusCode);
+        }
     }
 }

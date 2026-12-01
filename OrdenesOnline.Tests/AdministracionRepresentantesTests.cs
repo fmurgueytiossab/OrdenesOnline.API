@@ -1,6 +1,8 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
@@ -18,7 +20,7 @@ namespace OrdenesOnline.Tests;
 public sealed class AdministracionRepresentantesTests
 {
     [LocalDbFact]
-    public Task AltaEdicionYBajaConservanIdentidadYAfectanElAcceso() =>
+    public Task AltaEdicionBajaYReactivacionConservanIdentidadYControlanElAcceso() =>
         RepresentantesPersistenceTests.WithDatabase(async connection =>
         {
             await Execute(connection, await DatabaseTestScripts.ReadCreate());
@@ -73,22 +75,44 @@ public sealed class AdministracionRepresentantesTests
             var updatedReset = (await representativeService.CreatePasswordResetTokenAsync(request.CorreoCorporativo, default))!.Value.Token;
             const string updatedPassword = "Updated-Long-Password-For-Test";
             Assert.True(await representativeService.UpdatePasswordByToken(updatedReset.Value, updatedPassword));
-            Assert.Equal(1, (await representatives.Login(request.CorreoCorporativo, updatedPassword))?.IsValid);
+            var previousLogin = Assert.IsType<PasswordValidationResult>(await representatives.Login(request.CorreoCorporativo, updatedPassword));
+            Assert.Equal(1, previousLogin.IsValid);
+            Assert.Null((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, previousLogin.RevisionEstado)).Result);
 
             var confirmation = new RevisionRepresentantesRequest { Revision = updated.Revision };
             Assert.Equal(400, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => admin.DarDeBaja(1, confirmation, default))).StatusCode);
             var lastReset = await tokens.CreatePasswordResetTokenAsync(row.RepresentanteId);
             db.CodeRepresentantes.Add(new() { RepresentanteId = row.RepresentanteId, Cosabcli = "000123" });
             await db.SaveChangesAsync();
-            var final = await admin.DarDeBaja(row.RepresentanteId, confirmation, default);
-            Assert.False(final.Representantes.Single(u => u.RepresentanteId == row.RepresentanteId).Activo);
+            var inactive = await admin.DarDeBaja(row.RepresentanteId, confirmation, default);
+            Assert.False(inactive.Representantes.Single(u => u.RepresentanteId == row.RepresentanteId).Activo);
             Assert.Null(await representatives.Login(request.CorreoCorporativo, updatedPassword));
+            Assert.NotNull((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, previousLogin.RevisionEstado)).Result?.Failure);
             Assert.Null(await representatives.GetByEmail(request.CorreoCorporativo));
             Assert.Null(await representativeService.CreatePasswordResetTokenAsync(request.CorreoCorporativo, default));
             Assert.Null(await tokens.ValidateAsync(lastReset.Value, ActionTokenService.PasswordResetType));
+            Assert.Equal(409, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() =>
+                admin.Reactivar(row.RepresentanteId, confirmation, default))).StatusCode);
+            confirmation.Revision = inactive.Revision;
+            Assert.Equal(403, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() =>
+                operatorController.Reactivar(row.RepresentanteId, confirmation, default))).StatusCode);
+            var active = await admin.Reactivar(row.RepresentanteId, confirmation, default);
+            Assert.True(active.Representantes.Single(u => u.RepresentanteId == row.RepresentanteId).Activo);
+            var newLogin = Assert.IsType<PasswordValidationResult>(await representatives.Login(request.CorreoCorporativo, updatedPassword));
+            Assert.Equal(1, newLogin.IsValid);
+            Assert.NotEqual(previousLogin.RevisionEstado, newLogin.RevisionEstado);
+            Assert.NotNull((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, previousLogin.RevisionEstado)).Result?.Failure);
+            Assert.NotNull((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, null)).Result?.Failure);
+            Assert.Null((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, newLogin.RevisionEstado)).Result);
+            Assert.Null(await tokens.ValidateAsync(lastReset.Value, ActionTokenService.PasswordResetType));
+
+            confirmation.Revision = active.Revision;
+            await admin.Reactivar(row.RepresentanteId, confirmation, default);
+            Assert.Null((await ValidateSession(db, row.RepresentanteId, request.CorreoCorporativo, newLogin.RevisionEstado)).Result);
             Assert.True(await db.CodeRepresentantes.AnyAsync(x => x.RepresentanteId == row.RepresentanteId));
             var audit = await store.AuditAsync(default);
-            Assert.Equal(3, audit.Count);
+            Assert.Equal(4, audit.Count);
+            Assert.Equal(newLogin.RevisionEstado, audit[0].AuditoriaId);
             Assert.All(audit, entry =>
             {
                 Assert.Equal(row.RepresentanteId.ToString(), entry.Clave);
@@ -96,6 +120,24 @@ public sealed class AdministracionRepresentantesTests
                 Assert.DoesNotContain("Password", entry.DespuesJson);
             });
         });
+
+    private static async Task<TokenValidatedContext> ValidateSession(AppDbContext db, int id, string email, long? revision)
+    {
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, id.ToString()),
+            new(JwtRegisteredClaimNames.Email, email),
+            new(JwtRegisteredClaimNames.Iat, "0")
+        };
+        if (revision.HasValue) claims.Add(new(TokenService.RevisionEstadoClaim, revision.Value.ToString()));
+        var context = new TokenValidatedContext(new DefaultHttpContext(),
+            new AuthenticationScheme("Bearer", null, typeof(JwtBearerHandler)), new JwtBearerOptions())
+        {
+            Principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"))
+        };
+        await new RepresentanteJwtEvents(db).TokenValidated(context);
+        return context;
+    }
 
     private static AdministracionRepresentantesController Controller(RepresentantesConfiguracionService service, int actor) =>
         new(service)

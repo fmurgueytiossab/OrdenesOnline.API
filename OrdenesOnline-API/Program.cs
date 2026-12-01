@@ -10,7 +10,6 @@ using OrdenesOnline_API.Features.Propuestas;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authorization;
-using System.IdentityModel.Tokens.Jwt;
 using Microsoft.Data.SqlClient;
 using OrdenesOnline.Domain.DTO;
 using OrdenesOnline_API.Features.Authentication;
@@ -22,7 +21,8 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddScoped<MarketHoursService>();
 
 var defaultConnection = GetRequiredConnectionString(builder.Configuration, "DefaultConnection");
-var opersabConnection = GetRequiredConnectionString(builder.Configuration, "Opersab");
+var replisabConnection = GetRequiredConnectionString(builder.Configuration, "REPLISAB");
+var opersabConnection = GetRequiredConnectionString(builder.Configuration, "OPERSAB");
 var jwtKey = GetRequiredSetting(builder.Configuration, "Jwt:Key");
 var jwtIssuer = GetRequiredSetting(builder.Configuration, "Jwt:Issuer");
 var jwtAudience = GetRequiredSetting(builder.Configuration, "Jwt:Audience");
@@ -33,7 +33,8 @@ if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
 }
 
 builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(defaultConnection));
-builder.Services.AddDbContext<OpersabDbContext>(options => options.UseSqlServer(opersabConnection));
+builder.Services.AddDbContext<OpersabDbContext>(options => options.UseSqlServer(replisabConnection));
+builder.Services.AddDbContext<OpersabContactosDbContext>(options => options.UseSqlServer(opersabConnection));
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -51,25 +52,10 @@ builder.Services
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
             ClockSkew = TimeSpan.Zero
         };
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = async context =>
-            {
-                var email = context.Principal?.FindFirst(JwtRegisteredClaimNames.Email)?.Value;
-                if (email is null || !int.TryParse(context.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var id))
-                {
-                    context.Fail("Identidad autenticada inválida.");
-                    return;
-                }
-
-                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                if (!await db.Representantes.AsNoTracking().AnyAsync(user => user.RepresentanteId == id
-                    && user.Activo && user.CorreoCorporativo == email, context.HttpContext.RequestAborted))
-                    context.Fail("La cuenta ya no está activa o su correo ha cambiado.");
-            }
-        };
+        options.EventsType = typeof(RepresentanteJwtEvents);
     });
 
+builder.Services.AddScoped<RepresentanteJwtEvents>();
 builder.Services.AddAuthorization(options=>options.AddPolicy("AdministrarRepresentantes",policy=>
     policy.RequireAuthenticatedUser().AddRequirements(new RepresentantesAdminRequirement())));
 builder.Services.AddScoped<IAuthorizationHandler,RepresentantesAdminHandler>();
@@ -174,6 +160,9 @@ builder.Services.AddScoped<ValorService>();
 
 builder.Services.AddScoped<IClienteRepository, ClienteRepository>();
 builder.Services.AddScoped<ClienteService>();
+builder.Services.AddScoped<IContactosClientesRepository, ContactosClientesRepository>();
+builder.Services.AddScoped<ContactosClientesService>();
+builder.Services.AddSingleton<IVerificadorDominioCorreo, VerificadorDominioCorreo>();
 
 builder.Services.AddHttpClient<ZapierService>(client =>
 {

@@ -7,10 +7,15 @@ public static class PropuestaTrackingDay
 
     public static (DateTime StartUtc, DateTime EndUtc) GetUtcRange(DateTimeOffset now)
     {
-        var localDate = now.ToOffset(PeruOffset).Date;
-        var start = new DateTimeOffset(localDate, PeruOffset).UtcDateTime;
-        return (start, start.AddDays(1));
+        var localDate = DateOnly.FromDateTime(now.ToOffset(PeruOffset).DateTime);
+        return GetUtcRange(localDate, localDate);
     }
+
+    public static (DateTime StartUtc, DateTime EndUtc) GetUtcRange(DateOnly desde, DateOnly hasta) =>
+        (InicioDelDiaUtc(desde), InicioDelDiaUtc(hasta.AddDays(1)));
+
+    private static DateTime InicioDelDiaUtc(DateOnly fecha) =>
+        new DateTimeOffset(fecha.ToDateTime(TimeOnly.MinValue), PeruOffset).UtcDateTime;
 
     public static DateTime ToPeru(DateTime registeredUtc) =>
         DateTime.SpecifyKind(registeredUtc, DateTimeKind.Utc).Add(PeruOffset);

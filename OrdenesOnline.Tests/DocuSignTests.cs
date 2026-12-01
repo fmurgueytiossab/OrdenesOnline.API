@@ -335,17 +335,26 @@ public sealed class DocuSignTests
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    public async Task Send_RegistersDraftBeforeSendingAndLocksProposalData(int count)
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    public async Task Send_RegistersDraftBeforeSendingAndLocksProposalData(int count, bool porPresupuesto)
     {
         using var fixture = new Fixture(count);
         var repository = new FakeDocuSignRepository();
         fixture.Handler.BeforeSend = () => Assert.True(repository.Registered);
         var service = fixture.Service(repository);
         var plan = await service.PrepareAsync("C001", default);
-        var result = await service.SendAsync(Proposal(), Request(), plan, default);
+        var proposal = Proposal();
+        if (porPresupuesto)
+        {
+            proposal.Cantidad = 0;
+            proposal.Monto = 4000.25m;
+        }
+        var result = await service.SendAsync(proposal, Request(), plan, default);
         Assert.True(result.Enviado);
         Assert.Equal(fixture.Envelope, result.EnvelopeId);
         Assert.Equal(count, repository.Signers.Count);
@@ -369,7 +378,12 @@ public sealed class DocuSignTests
             Assert.Equal("Compra", values["TipoOperacion"]);
             Assert.Equal(count == 1 ? "Cliente Prueba" : "Cuenta Juan y Miguel", values[count == 1 ? "NombreCliente" : "NombreCuenta"]);
             Assert.Equal("C001", values[count == 1 ? "CodigoCliente" : "CodigoCuenta"]);
-            Assert.Equal("No aplica", values["Monto"]);
+            Assert.Equal(porPresupuesto ? "Máximo 4000.25" : "No aplica", values["Monto"]);
+            if (porPresupuesto)
+            {
+                Assert.Equal("No aplica", values["Cantidad"]);
+                Assert.Equal("USD", values["Moneda"]);
+            }
             Assert.Equal("A mercado", values["Precio"]);
             Assert.Contains(tabs.EnumerateArray(), t => t.GetProperty("tabLabel").GetString() == "Valor"
                 && t.GetProperty("value").GetString() == "ABC");

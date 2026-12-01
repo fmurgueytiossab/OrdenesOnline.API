@@ -13,6 +13,7 @@ public sealed class PropuestaService
     private readonly ILogger<PropuestaService> _logger;
     private readonly MarketHoursService _marketHours;
     private readonly IRepresentantesConfiguracionRepository _configuration;
+    private readonly ValorService _valores;
 
     public PropuestaService(
         IPropuestaRepository propuestaRepository,
@@ -20,7 +21,8 @@ public sealed class PropuestaService
         ZapierService zapierService,
         ILogger<PropuestaService> logger,
         MarketHoursService marketHours,
-        IRepresentantesConfiguracionRepository configuration)
+        IRepresentantesConfiguracionRepository configuration,
+        ValorService valores)
     {
         _propuestaRepository = propuestaRepository;
         _representanteRepository = representanteRepository;
@@ -28,6 +30,7 @@ public sealed class PropuestaService
         _logger = logger;
         _marketHours = marketHours;
         _configuration = configuration;
+        _valores = valores;
     }
 
     public async Task<CreatePropuestaResult> Create(
@@ -48,6 +51,8 @@ public sealed class PropuestaService
         if (!_marketHours.TryResolveValidity(request.Mercado, request.Vigencia, hours, out var validity))
             return new(CreatePropuestaStatus.InvalidValidity, Message: "El horario o la vigencia cambió. Revisa la fecha y vuelve a enviar la orden.");
 
+        await _valores.ValidarMonedaCompraPorMontoAsync(
+            request.Tipo, request.Cantidad, request.Monto, request.Instrumento, request.Moneda, cancellationToken);
         var propuesta = new Propuesta
         {
             NombreOperador = representante.Nombre,

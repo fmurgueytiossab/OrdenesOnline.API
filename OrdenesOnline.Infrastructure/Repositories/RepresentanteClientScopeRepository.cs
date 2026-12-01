@@ -47,31 +47,12 @@ public sealed class RepresentanteClientScopeRepository : IRepresentanteClientSco
             var enter=await Clients(CarteraPolicy.Gestores(config,access.Ingresar));
             return new(true,explicitGestores,read,create,enter,access.ConsultaGlobalClientes);
         }
-        var representanteExiste = await _appContext.Representantes
-            .AsNoTracking()
-            .AnyAsync(
-                representante => representante.RepresentanteId == representanteId && representante.Activo,
-                cancellationToken);
-
-        if (!representanteExiste)
+        var representativeClientCodes = await GetActiveReferenceCodesAsync(_appContext, representanteId, cancellationToken);
+        if (representativeClientCodes is null)
         {
             return new RepresentanteClientScope(false, [], []);
         }
-
-        // Los cosabcli estan asociados a UserRepresentante mediante CodeRepresentante.
-        // Primero localizar esas filas en clientes; su gestor determina la cartera accesible.
-        var representativeClientCodes = (await _appContext.CodeRepresentantes
-                .AsNoTracking()
-                .Where(code => code.RepresentanteId == representanteId)
-                .Select(code => code.Cosabcli)
-                .Distinct()
-                .ToListAsync(cancellationToken))
-            .Select(Normalize)
-            .Where(code => code.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (representativeClientCodes.Count == 0)
+        if (representativeClientCodes.Length == 0)
         {
             return new RepresentanteClientScope(true, [], []);
         }
@@ -108,6 +89,17 @@ public sealed class RepresentanteClientScopeRepository : IRepresentanteClientSco
             .ToList();
 
         return new RepresentanteClientScope(true, gestores, clientCodes);
+    }
+
+    internal static async Task<string[]?> GetActiveReferenceCodesAsync(AppDbContext app, int representanteId, CancellationToken ct)
+    {
+        if (!await app.Representantes.AsNoTracking().AnyAsync(r => r.RepresentanteId == representanteId && r.Activo, ct))
+            return null;
+
+        // Estas referencias identifican gestores, no la cartera final.
+        return (await app.CodeRepresentantes.AsNoTracking()
+                .Where(code => code.RepresentanteId == representanteId).Select(code => code.Cosabcli).Distinct().ToListAsync(ct))
+            .Select(Normalize).Where(code => code.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static string Normalize(string? value) => value?.Trim() ?? string.Empty;

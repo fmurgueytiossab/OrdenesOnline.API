@@ -10,6 +10,38 @@ namespace OrdenesOnline.Tests;
 
 public sealed class SeguimientoRolesTests
 {
+    [LocalDbFact]
+    public async Task HistoricalRangeInSqlIncludesTheLastPeruDayAndPreservesVisibility()
+    {
+        await RepresentantesPersistenceTests.WithDatabase(async connection =>
+        {
+            await Execute(connection, await DatabaseTestScripts.ReadCreate());
+            await Execute(connection, """
+                INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,Activo) VALUES
+                ('Creador','10000001','creador@example.com',0x01,1),
+                ('Otro','10000002','otro@example.com',0x02,1);
+                INSERT dbo.Propuesta(Fecha_Registro,Nombre_Operador,Correo_Corporativo,Cosabcli,Tipo,Instrumento,
+                    Tipo_Orden,Cantidad,Vigencia,Mercado,Estado,CreadoPorRepresentanteId)
+                SELECT tiempos.Fecha,'Creador','creador@example.com','C001','Compra','ABC','Mercado',10,'Hoy','BVL','Pendiente',tiempos.Actor
+                FROM (VALUES ('2026-10-08T04:59:59',1), ('2026-10-08T05:00:00',1), ('2026-10-10T04:59:59',1),
+                    ('2026-10-10T05:00:00',1), ('2026-10-09T14:00:00',2)) tiempos(Fecha,Actor);
+                """);
+            await using var db = Context(connection);
+            var service = new PropuestaSeguimientoService(Repository(db, ["C001"]));
+            var desde = new DateOnly(2026, 10, 8);
+            var hasta = new DateOnly(2026, 10, 9);
+
+            var page = (await service.Get(1, 1, 20, desde: desde, hasta: hasta)).Page!;
+            Assert.Equal(2, page.TotalCount);
+            Assert.Equal(new[] { hasta, desde }, page.Items.Select(order => order.FechaPropuesta));
+            Assert.Equal(new TimeOnly(23, 59, 59), page.Items[0].HoraPropuesta);
+            Assert.Equal(desde, Assert.Single((await service.Get(1, 1, 20, desde: desde)).Page!.Items).FechaPropuesta);
+            var otraOrden = Assert.Single((await service.Get(2, 1, 20, desde: desde, hasta: hasta)).Page!.Items);
+            Assert.Equal(2, otraOrden.CreadoPorRepresentanteId);
+            Assert.Equal(new TimeOnly(9, 0), otraOrden.HoraPropuesta);
+        });
+    }
+
     [LocalDbTheory]
     [InlineData(1)]
     [InlineData(3)]

@@ -254,8 +254,9 @@ Las cuentas activas con `EsAdmin=1` pueden consultar, crear, editar y dar de baj
 | POST | `/api/Representantes/administracion` | Crear con `Revision`, `Nombre`, `CorreoCorporativo`, `Dni` y `CodigoTrabajador` opcional |
 | POST / PUT | `/api/Representantes/administracion/{id}` | Editar los datos con la revisión vigente |
 | POST | `/api/Representantes/administracion/{id}/baja` | Desactivar el acceso con la revisión vigente |
+| POST | `/api/Representantes/administracion/{id}/reactivar` | Restablecer el acceso con la revisión vigente |
 
-Las altas crean cuentas activas de representante. La contraseña inicial se cifra con `dbo.usp_EncryptText` y la persona configura su propia contraseña mediante «¿Olvidó su contraseña?». La baja desactiva el acceso y conserva la cuenta, sus asignaciones y referencias históricas. Los cambios se auditan en `RepresentanteConfiguracionAuditoria` y reutilizan el esquema existente de `UserRepresentante`.
+Las altas crean cuentas activas de representante. La contraseña inicial se cifra con `dbo.usp_EncryptText` y la persona configura su propia contraseña mediante «¿Olvidó su contraseña?». La baja desactiva el acceso y conserva la cuenta, sus asignaciones y referencias históricas. Al reactivar, la persona vuelve a iniciar sesión con sus credenciales. Los cambios se auditan en `RepresentanteConfiguracionAuditoria` y reutilizan el esquema existente de `UserRepresentante`.
 
 ## Módulo administrativo de reglas de responsables
 

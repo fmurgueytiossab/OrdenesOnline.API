@@ -84,6 +84,7 @@ public sealed class RepresentantesConfiguracionRepository(AppDbContext db, TimeP
                 else a.Cancelada=true;Stamp(a);updated=a;break;
             case "usuario":
                 var u=await db.Representantes.FindAsync([c.RepresentanteId],ct)??throw new RepresentantesBusinessException("Usuario inexistente.",404);
+                if (u.Activo == c.Activo) return;
                 old=before.Usuarios.Single(x=>x.RepresentanteId==c.RepresentanteId);
                 u.Activo=c.Activo;
                 // Nunca serializar la entidad UserRepresentante, que contiene Password.

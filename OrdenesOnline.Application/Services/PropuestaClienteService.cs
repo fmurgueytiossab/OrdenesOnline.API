@@ -17,6 +17,7 @@ public sealed class PropuestaClienteService
     private readonly ActionTokenService _actionTokenService;
     private readonly MarketHoursService _marketHours;
     private readonly IRepresentantesConfiguracionRepository _configuration;
+    private readonly ValorService _valores;
     private readonly IPropuestaResponsablesService? _responsables;
     private readonly IPropuestaSolicitudRepository? _solicitudes;
 
@@ -29,6 +30,7 @@ public sealed class PropuestaClienteService
         ActionTokenService actionTokenService,
         MarketHoursService marketHours,
         IRepresentantesConfiguracionRepository configuration,
+        ValorService valores,
         IPropuestaResponsablesService? responsables = null,
         IPropuestaSolicitudRepository? solicitudes = null)
     {
@@ -40,6 +42,7 @@ public sealed class PropuestaClienteService
         _actionTokenService = actionTokenService;
         _marketHours = marketHours;
         _configuration = configuration;
+        _valores = valores;
         _responsables = responsables;
         _solicitudes = solicitudes;
     }
@@ -96,6 +99,9 @@ public sealed class PropuestaClienteService
         if (!_marketHours.TryResolveValidity(mercado, request.Vigencia, hours, out var validity))
             return new(CreatePropuestaClienteStatus.InvalidValidity);
         request.Vigencia = validity;
+
+        await _valores.ValidarMonedaCompraPorMontoAsync(
+            request.Tipo, request.Cantidad, request.Monto, request.Instrumento, request.Moneda, cancellationToken);
 
         DocuSignPreparacion preparation;
         try { preparation = await _docuSign.PrepareAsync(request.Cosabcli, cancellationToken); }

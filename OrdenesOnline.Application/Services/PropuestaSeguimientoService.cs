@@ -9,20 +9,33 @@ public sealed class PropuestaSeguimientoService
     public const int DefaultPageSize = 20;
     public const int MaximumPageSize = 100;
     private readonly IPropuestaSeguimientoRepository _repository;
+    private readonly ValorService? _valores;
 
-    public PropuestaSeguimientoService(IPropuestaSeguimientoRepository repository) => _repository = repository;
+    public PropuestaSeguimientoService(IPropuestaSeguimientoRepository repository, ValorService? valores = null)
+    {
+        _repository = repository;
+        _valores = valores;
+    }
 
     public async Task<PropuestaSeguimientoResult> Get(
-        int representanteId, int page, int pageSize, CancellationToken cancellationToken = default)
+        int representanteId, int page, int pageSize, CancellationToken cancellationToken = default,
+        DateOnly? desde = null, DateOnly? hasta = null)
     {
         if (page < 1 || pageSize < 1 || pageSize > MaximumPageSize)
             return new(PropuestaSeguimientoStatus.InvalidPagination);
 
-        var snapshot = await _repository.GetAsync(representanteId, cancellationToken);
+        var hoy = DateOnly.FromDateTime(PropuestaTrackingDay.ToPeru(DateTime.UtcNow));
+        var fechaInicial = desde ?? hasta ?? hoy;
+        var fechaFinal = hasta ?? fechaInicial;
+        // Fecha_Registro usa datetime de SQL Server. El extremo superior es el inicio del día siguiente.
+        if (fechaInicial < new DateOnly(1753, 1, 1) || fechaFinal < fechaInicial || fechaFinal == DateOnly.MaxValue)
+            return new(PropuestaSeguimientoStatus.InvalidDates);
+
+        var (start, end) = PropuestaTrackingDay.GetUtcRange(fechaInicial, fechaFinal);
+        var snapshot = await _repository.GetAsync(representanteId, start, end, cancellationToken);
         if (!snapshot.RepresentanteExiste)
             return new(PropuestaSeguimientoStatus.RepresentanteNotFound);
 
-        var (start, end) = PropuestaTrackingDay.GetUtcRange(DateTimeOffset.UtcNow);
         var proposals = snapshot.Propuestas
             .Where(p => p.FechaRegistro >= start && p.FechaRegistro < end)
             .OrderBy(p => GetStatusPriority(GetStatus(p.Estado, snapshot.Firmas?.GetValueOrDefault(p.PropuestaId))))
@@ -30,7 +43,10 @@ public sealed class PropuestaSeguimientoService
             .ThenByDescending(p => p.PropuestaId)
             .ToList();
         var offset = (int)Math.Min((long)(page - 1) * pageSize, proposals.Count);
-        var items = proposals.Skip(offset).Take(pageSize).Select(p =>
+        var visible = proposals.Skip(offset).Take(pageSize).ToList();
+        var monedas = _valores is null ? null : await _valores.MonedasPorTickerAsync(
+            visible.Where(p => p.Cantidad == 0 && p.Monto is > 0).Select(p => p.Instrumento), cancellationToken);
+        var items = visible.Select(p =>
         {
             var local = PropuestaTrackingDay.ToPeru(p.FechaRegistro);
             var firma = snapshot.Firmas?.GetValueOrDefault(p.PropuestaId);
@@ -55,7 +71,9 @@ public sealed class PropuestaSeguimientoService
                 p.FechaIngresoUtc.HasValue?DateTime.SpecifyKind(p.FechaIngresoUtc.Value,DateTimeKind.Utc):null,
                 PuedeCancelar: true, NombreCreador: nombreCreador,
                 NombreCanceladoPor: cancelada && p.CanceladoPorRepresentanteId is int canceledBy
-                    ? snapshot.NombresRepresentantes?.GetValueOrDefault(canceledBy) : null);
+                    ? snapshot.NombresRepresentantes?.GetValueOrDefault(canceledBy) : null,
+                Monto: p.Cantidad == 0 && p.Monto is > 0 ? p.Monto : null,
+                Moneda: p.Cantidad == 0 && p.Monto is > 0 ? monedas?.GetValueOrDefault(p.Instrumento.Trim()) : null);
         }).ToList();
 
         return new(PropuestaSeguimientoStatus.Success,
@@ -94,6 +112,6 @@ public sealed class PropuestaSeguimientoService
     };
 }
 
-public enum PropuestaSeguimientoStatus { Success, InvalidPagination, RepresentanteNotFound }
+public enum PropuestaSeguimientoStatus { Success, InvalidPagination, RepresentanteNotFound, InvalidDates }
 public sealed record PropuestaSeguimientoResult(
     PropuestaSeguimientoStatus Status, PropuestaSeguimientoPage? Page = null);

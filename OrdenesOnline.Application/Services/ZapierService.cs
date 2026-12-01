@@ -50,6 +50,7 @@ public sealed class ZapierService
             monto = propuesta.TipoOrden.Equals("Mercado", StringComparison.OrdinalIgnoreCase) && propuesta.Cantidad > 0
                 ? "No aplica"
                 : propuesta.Monto?.ToString(),
+            montoMaximo = PresupuestoCompra.Aplica(propuesta.Tipo, propuesta.Cantidad) ? propuesta.Monto : null,
             dni,
             vigencia = propuesta.Vigencia
         };

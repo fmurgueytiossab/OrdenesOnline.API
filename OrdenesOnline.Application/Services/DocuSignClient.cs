@@ -210,12 +210,15 @@ public sealed class DocuSignClient(HttpClient http, DocuSignOptions options) : I
         DocuSignPreparacion plan, IReadOnlyList<DocuSignFirmante> signers, CancellationToken ct)
     {
         static string Number(decimal? n) => n?.ToString("0.########", CultureInfo.InvariantCulture) ?? "No aplica";
+        var presupuesto = PresupuestoCompra.Aplica(propuesta.Tipo, propuesta.Cantidad) && propuesta.Monto.HasValue;
         var values = new Dictionary<string, string>
         {
             ["TipoOperacion"] = propuesta.Tipo, ["Valor"] = propuesta.Instrumento,
             ["Cantidad"] = propuesta.Cantidad > 0 ? propuesta.Cantidad.ToString(CultureInfo.InvariantCulture) : "No aplica",
             ["Precio"] = propuesta.TipoOrden.Equals("Mercado", StringComparison.OrdinalIgnoreCase) ? "A mercado" : Number(propuesta.Precio),
-            ["Moneda"] = request.Moneda, ["Monto"] = Number(propuesta.Monto), ["Vigencia"] = propuesta.Vigencia,
+            ["Moneda"] = request.Moneda,
+            ["Monto"] = presupuesto ? $"Máximo {Number(propuesta.Monto)}" : Number(propuesta.Monto),
+            ["Vigencia"] = propuesta.Vigencia,
             ["Mercado"] = propuesta.Mercado, ["NombreRepresentante"] = propuesta.NombreOperador,
             [plan.Firmantes.Count > 1 ? "NombreCuenta" : "NombreCliente"] = plan.Firmantes[0].Nombre,
             [plan.Firmantes.Count > 1 ? "CodigoCuenta" : "CodigoCliente"] = propuesta.Cosabcli

@@ -1,11 +1,38 @@
 using OrdenesOnline.Application.Services;
 using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
+using OrdenesOnline.Tests.TestDoubles;
 
 namespace OrdenesOnline.Tests;
 
 public sealed class PropuestaSeguimientoServiceTests
 {
+    [Fact]
+    public async Task ShowsBudgetAndReadsCurrencyFromTheTickerCatalog()
+    {
+        var nueva = Proposal(1, "BVL");
+        nueva.Cantidad = 0;
+        nueva.Monto = 4000.25m;
+        var historica = Proposal(2, "BVL");
+        historica.Cantidad = 0;
+        historica.Monto = 2000;
+        historica.Instrumento = "FUERA-DE-CATALOGO";
+        var porCantidad = Proposal(3, "BVL");
+        porCantidad.Monto = 600;
+
+        var service = new PropuestaSeguimientoService(new FakeRepository(new(true, [nueva, historica, porCantidad])),
+            new ValorService(new FakeValorRepository("02")));
+        var items = (await service.Get(7, 1, 20)).Page!.Items
+            .ToDictionary(item => item.CodigoOrden);
+
+        Assert.Equal(0, items[1].CantidadPropuesta);
+        Assert.Equal(4000.25m, items[1].Monto);
+        Assert.Equal("USD", items[1].Moneda);
+        Assert.Equal(2000m, items[2].Monto);
+        Assert.Null(items[2].Moneda);
+        Assert.Null(items[3].Monto);
+    }
+
     [Fact] public async Task CreatorAndExecutorSeeTheWholeLifecycleAndOnlyTheExecutorCanMarkEntry()
     {
         var proposals=Enumerable.Range(1,5).Select(id=>Proposal(id,"BVL")).ToArray();
@@ -78,6 +105,29 @@ public sealed class PropuestaSeguimientoServiceTests
         Assert.Equal(2, Assert.Single(result.Page.Items).CodigoOrden);
         Assert.Equal(1, Assert.Single((await service.Get(7, 2, 1)).Page!.Items).CodigoOrden);
         Assert.Empty((await service.Get(7, int.MaxValue, 100)).Page!.Items);
+    }
+
+    [Fact]
+    public async Task SupportsOneDateAndAnInclusiveRangeInPeru()
+    {
+        var desde = new DateOnly(2026, 10, 8);
+        var hasta = new DateOnly(2026, 10, 9);
+        var (start, end) = PropuestaTrackingDay.GetUtcRange(desde, hasta);
+        var antes = Proposal(1, "BVL"); antes.FechaRegistro = start.AddSeconds(-1);
+        var primero = Proposal(2, "BVL"); primero.FechaRegistro = start;
+        var ultimo = Proposal(3, "BVL"); ultimo.FechaRegistro = end.AddSeconds(-1);
+        var despues = Proposal(4, "BVL"); despues.FechaRegistro = end;
+        var service = Service(antes, primero, ultimo, despues);
+
+        Assert.Equal(new DateTime(2026, 10, 8, 5, 0, 0, DateTimeKind.Utc), start);
+        Assert.Equal(new DateTime(2026, 10, 10, 5, 0, 0, DateTimeKind.Utc), end);
+        var primeraPagina = (await service.Get(7, 1, 1, desde: desde, hasta: hasta)).Page!;
+        Assert.Equal(2, primeraPagina.TotalCount);
+        Assert.Equal(hasta, Assert.Single(primeraPagina.Items).FechaPropuesta);
+        Assert.Equal(desde, Assert.Single((await service.Get(7, 2, 1, desde: desde, hasta: hasta)).Page!.Items).FechaPropuesta);
+        Assert.Equal(2, Assert.Single((await service.Get(7, 1, 20, desde: desde)).Page!.Items).CodigoOrden);
+        Assert.Equal(3, Assert.Single((await service.Get(7, 1, 20, hasta: hasta)).Page!.Items).CodigoOrden);
+        Assert.Equal(PropuestaSeguimientoStatus.InvalidDates, (await service.Get(7, 1, 20, desde: hasta, hasta: desde)).Status);
     }
 
     [Fact]
@@ -170,7 +220,7 @@ public sealed class PropuestaSeguimientoServiceTests
             Func<SobreParaCancelar, CancellationToken, Task> cancelarSobre, CancellationToken ct) => throw new NotSupportedException();
         public Task<MarcarPropuestaIngresadaStatus> MarkEnteredAsync(int id, int proposal, CancellationToken token = default) =>
             Task.FromResult(MarcarPropuestaIngresadaStatus.NotSigned);
-        public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, CancellationToken token = default) =>
+        public Task<PropuestaSeguimientoSnapshot> GetAsync(int id, DateTime startUtc, DateTime endUtc, CancellationToken token = default) =>
             Task.FromResult(snapshot);
     }
 }

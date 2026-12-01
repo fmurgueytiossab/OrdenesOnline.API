@@ -263,7 +263,8 @@ public sealed class PropuestaClienteServiceTests
         string utc = "2026-09-07T15:00:00Z",
         FakeDocuSignRepository? docuSignRepository = null,
         IPropuestaResponsablesService? responsables = null,
-        ConfiguracionRepresentantes? membershipConfiguration = null)
+        ConfiguracionRepresentantes? membershipConfiguration = null,
+        IValorRepository? valores = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -284,8 +285,51 @@ public sealed class PropuestaClienteServiceTests
             docuSignRepository ?? new FakeDocuSignRepository(),
             actionTokenService,
             new MarketHoursService(configuration, new FixedTimeProvider(utc)),
-            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()),responsables,
+            new RepresentantesConfiguracionTests.ConfigFake(membershipConfiguration??MembershipConfiguration.Create()),
+            new ValorService(valores ?? new FakeValorRepository("01")), responsables,
             propuestaRepository as IPropuestaSolicitudRepository);
+    }
+
+    [Fact]
+    public async Task CompraPorMontoValidaLaMonedaDelTickerYGuardaElTopeSinFijarCantidad()
+    {
+        var proposals = new FakePropuestaRepository();
+        var signing = new FakeDocuSignService();
+        var service = CreateService(proposals, signing, valores: new FakeValorRepository("02"));
+        var request = CreateRequest("BVL");
+        request.Cantidad = 0;
+        request.Precio = null;
+        request.TipoOrden = "Mercado";
+        request.Monto = 4000.25m;
+        request.Moneda = "dólares";
+
+        var result = await service.Create(7, request);
+
+        Assert.Equal(CreatePropuestaClienteStatus.Created, result.Status);
+        Assert.Equal(0, proposals.SavedProposal!.Cantidad);
+        Assert.Equal(4000.25m, proposals.SavedProposal.Monto);
+        Assert.Equal(1, signing.SendCalls);
+    }
+
+    [Theory]
+    [InlineData("USD", 4000.0)]
+    [InlineData("PEN", 4000.001)]
+    [InlineData("PEN", 0.0)]
+    public async Task RechazaPresupuestoEnOtraMonedaOConMontoInvalidoAntesDeGuardar(string moneda, double monto)
+    {
+        var proposals = new FakePropuestaRepository();
+        var signing = new FakeDocuSignService();
+        var service = CreateService(proposals, signing);
+        var request = CreateRequest("BVL");
+        request.Cantidad = 0;
+        request.Monto = (decimal)monto;
+        request.Moneda = moneda;
+
+        var error = await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.Create(7, request));
+
+        Assert.Equal(400, error.StatusCode);
+        Assert.Equal(0, proposals.AddCalls);
+        Assert.Equal(0, signing.PrepareCalls);
     }
 
     private static ActionTokenService CreateActionTokenService(
