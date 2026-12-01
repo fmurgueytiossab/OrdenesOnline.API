@@ -83,6 +83,7 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
             case "alta-usuario":
             case "editar-usuario":
                 ValidateIdentity(c, v);
+                await ValidateAssignedGestoresAsync(c, v, ct);
                 break;
             default:throw new RepresentantesBusinessException("Tipo de cambio no permitido.",400);
         }
@@ -108,6 +109,30 @@ public sealed class RepresentantesConfiguracionService(IRepresentantesConfigurac
         Require(change.CodigoTrabajador is null || !otherUsers.Any(u =>
                 string.Equals(u.CodigoTrabajador?.Trim(), change.CodigoTrabajador, StringComparison.OrdinalIgnoreCase)),
             "El código de trabajador ya está registrado.", 409);
+    }
+
+    private async Task ValidateAssignedGestoresAsync(ConfiguracionRepresentantes config, CambioRepresentante change, CancellationToken ct)
+    {
+        if (change.CodigosGestor is null) return;
+
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var codigos = change.CodigosGestor.Select(codigo => codigo?.Trim() ?? "").Distinct(comparer).ToArray();
+        Require(codigos.All(codigo => codigo.Length is > 0 and <= 6), "Los códigos de gestor deben tener entre 1 y 6 caracteres.");
+
+        var asignados = config.Gestores.Where(g => g.Activo && g.RepresentanteId == change.RepresentanteId)
+            .Select(g => g.CodigoGestor.Trim()).ToHashSet(comparer);
+        if (codigos.Any(codigo => !asignados.Contains(codigo)))
+        {
+            var catalogo = (await opersab.GestoresAsync(ct)).Select(g => g.Codigo.Trim()).ToHashSet(comparer);
+            for (var i = 0; i < codigos.Length; i++)
+            {
+                if (asignados.Contains(codigos[i])) continue;
+                Require(catalogo.TryGetValue(codigos[i], out var codigo), "Algún código de gestor no existe o está inactivo.");
+                codigos[i] = codigo!;
+            }
+        }
+
+        change.CodigosGestor = codigos;
     }
 
     public async Task<ResponsablesPropuestaDTO> GetAsync(int actorId,string cosabcli,string instrumento,CancellationToken ct)

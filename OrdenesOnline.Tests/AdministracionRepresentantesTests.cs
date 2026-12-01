@@ -20,6 +20,57 @@ namespace OrdenesOnline.Tests;
 public sealed class AdministracionRepresentantesTests
 {
     [LocalDbFact]
+    public Task EditaLaListaDeGestoresYConservaElHistorialDeAsignacion() =>
+        RepresentantesPersistenceTests.WithDatabase(async connection =>
+        {
+            await Execute(connection, await DatabaseTestScripts.ReadCreate());
+            await Execute(connection, """
+                INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,EsAdmin)
+                VALUES('Admin','10000001','admin@example.test',0x01,1),('Operador','10000002','operador@example.test',0x02,0);
+                INSERT dbo.RepresentanteGestor(RepresentanteId,CodigoGestor,ModificadoPorId) VALUES (2,'000002',1);
+                """);
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).Options);
+            var store = new RepresentantesConfiguracionRepository(db, TimeProvider.System);
+            var catalog = new RepresentantesConfiguracionTests.OpersabFake
+            {
+                Gestores = [new("000002", "Primero"), new("000003", "Segundo"), new("000004", "Tercero")]
+            };
+            var service = new RepresentantesConfiguracionService(store, catalog, new PropuestaRepository(db),
+                new ConfigurationBuilder().Build(), TimeProvider.System);
+            var admin = Controller(service, 1);
+            var view = await admin.Listar(default);
+            Assert.Equal(["000002"], view.Representantes.Single(x => x.RepresentanteId == 2).CodigosGestor);
+            var request = new GuardarRepresentanteRequest
+            {
+                Revision = view.Revision, Nombre = "Operador", CorreoCorporativo = "operador@example.test",
+                Dni = "10000002", CodigosGestor = ["000004", " 000003 ", "000003"]
+            };
+            Assert.Equal(403, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() =>
+                Controller(service, 2).Editar(2, request, default))).StatusCode);
+            var updated = await admin.Editar(2, request, default);
+            Assert.Equal(["000003", "000004"], updated.Representantes.Single(x => x.RepresentanteId == 2).CodigosGestor);
+            Assert.False((await db.RepresentanteGestores.FindAsync([2, "000002"]))!.Activo);
+            Assert.Equal(409, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => admin.Editar(2, request, default))).StatusCode);
+
+            request.Revision = updated.Revision;
+            request.Nombre = "No se guarda si el código es inválido";
+            request.CodigosGestor = ["999999"];
+            Assert.Equal(400, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => admin.Editar(2, request, default))).StatusCode);
+            Assert.Equal(updated.Revision, (await admin.Listar(default)).Revision);
+
+            request.Nombre = "Operador editado";
+            request.CodigosGestor = null;
+            var preserved = await admin.Editar(2, request, default);
+            Assert.Equal(["000003", "000004"], preserved.Representantes.Single(x => x.RepresentanteId == 2).CodigosGestor);
+            request.Revision = preserved.Revision;
+            request.CodigosGestor = ["000002"];
+            var restored = await admin.Editar(2, request, default);
+            Assert.Equal(["000002"], restored.Representantes.Single(x => x.RepresentanteId == 2).CodigosGestor);
+            Assert.Equal(3, await db.RepresentanteGestores.CountAsync(x => x.RepresentanteId == 2));
+            Assert.Equal(2, (await store.AuditAsync(default)).Count(x => x.Entidad == "gestores-usuario" && x.Clave == "2"));
+        });
+
+    [LocalDbFact]
     public Task AltaEdicionBajaYReactivacionConservanIdentidadYControlanElAcceso() =>
         RepresentantesPersistenceTests.WithDatabase(async connection =>
         {

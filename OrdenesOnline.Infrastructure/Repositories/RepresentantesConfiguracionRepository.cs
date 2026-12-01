@@ -98,6 +98,8 @@ public sealed class RepresentantesConfiguracionRepository(AppDbContext db, TimeP
                 updated = user;
                 if (old is UsuarioRepresentanteInfo previousUser && previousUser.CorreoCorporativo != user.CorreoCorporativo)
                     await RevokePasswordResetAsync(user.RepresentanteId, ct);
+                if (c.CodigosGestor is not null)
+                    await SaveAssignedGestoresAsync(actorId, user.RepresentanteId, c.CodigosGestor, now, ct);
                 break;
             default: throw new RepresentantesBusinessException("Operacion administrativa invalida.",400);
         }
@@ -141,6 +143,40 @@ public sealed class RepresentantesConfiguracionRepository(AppDbContext db, TimeP
 
         return new(row.RepresentanteId, row.Nombre, row.CorreoCorporativo, row.Dni, row.CodigoTrabajador,
             row.Activo, row.EsAdmin, row.EsExterno);
+    }
+
+    private async Task SaveAssignedGestoresAsync(int actorId, int representanteId, string[] codigos, DateTime now, CancellationToken ct)
+    {
+        var rows = await db.RepresentanteGestores.Where(g => g.RepresentanteId == representanteId).ToListAsync(ct);
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var previous = rows.Where(g => g.Activo).Select(g => g.CodigoGestor.Trim()).ToHashSet(comparer);
+        var selected = codigos.ToHashSet(comparer);
+        if (previous.SetEquals(selected)) return;
+
+        foreach (var row in rows)
+        {
+            var active = selected.Contains(row.CodigoGestor.Trim());
+            if (row.Activo == active) continue;
+            row.Activo = active;
+            row.ModificadoPorId = actorId;
+            row.FechaModificacionUtc = now;
+        }
+
+        foreach (var code in selected.Except(rows.Select(g => g.CodigoGestor.Trim()), comparer))
+        {
+            db.RepresentanteGestores.Add(new()
+            {
+                RepresentanteId = representanteId, CodigoGestor = code, Activo = true,
+                ModificadoPorId = actorId, FechaModificacionUtc = now
+            });
+        }
+
+        db.AuditoriaRepresentantes.Add(new()
+        {
+            ActorRepresentanteId = actorId, Entidad = "gestores-usuario", Clave = representanteId.ToString(), FechaUtc = now,
+            AntesJson = JsonSerializer.Serialize(previous.Order(comparer)),
+            DespuesJson = JsonSerializer.Serialize(selected.Order(comparer))
+        });
     }
 
     private async Task<byte[]> EncryptInitialPasswordAsync(CancellationToken ct)

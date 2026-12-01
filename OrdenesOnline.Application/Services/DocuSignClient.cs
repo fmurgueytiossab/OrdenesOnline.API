@@ -236,9 +236,9 @@ public sealed class DocuSignClient(HttpClient http, DocuSignOptions options) : I
                     textTabs.Add(new { tabLabel = label, value, locked = "true", required = "false" });
                 }
             var role = Role(s.Funcion);
-            // Los celulares de Opersab se normalizan como numeros de Peru (+51) antes de llegar aqui.
+            var (countryCode, number) = TelefonoContacto.SepararParaFirma(s.Celular);
             inline.Add(new { roleName = role, recipientId = s.RecipientId, name = s.Nombre, email = "", routingOrder = "1",
-                deliveryMethod = "WhatsApp", phoneNumber = new { countryCode = "51", number = s.Celular[3..] }, tabs = new { textTabs } });
+                deliveryMethod = "WhatsApp", phoneNumber = new { countryCode, number }, tabs = new { textTabs } });
         }
         using var response = await Request(HttpMethod.Post, "/envelopes", new
         {

@@ -229,10 +229,11 @@ public sealed class RepresentantesConfiguracionTests
     internal sealed class OpersabFake:IOpersabRepresentantesRepository
     {
         public CarteraClienteDTO? Cartera { get; set; } = new("000003");
+        public IReadOnlyList<GestorCatalogoDTO> Gestores { get; init; } = [new("000003", "Gestor")];
         public Task<T> ReadConsistentAsync<T>(Func<CancellationToken,Task<T>> action,CancellationToken ct)=>action(ct);
         public Task<CarteraClienteDTO?> CarteraClienteAsync(string code,CancellationToken ct)=>Task.FromResult(Cartera);
         public Task<InstrumentoRentaDTO> InstrumentoAsync(string instrument,CancellationToken ct)=>Task.FromResult(new InstrumentoRentaDTO(instrument,instrument=="BONO"?"9":"1",instrument=="BONO"?"RF":"RV"));
-        public Task<IReadOnlyList<GestorCatalogoDTO>> GestoresAsync(CancellationToken ct)=>Task.FromResult<IReadOnlyList<GestorCatalogoDTO>>([new("000003","Gestor")]);
+        public Task<IReadOnlyList<GestorCatalogoDTO>> GestoresAsync(CancellationToken ct)=>Task.FromResult(Gestores);
     }
     internal sealed class ProposalFake:IPropuestaRepository
     {

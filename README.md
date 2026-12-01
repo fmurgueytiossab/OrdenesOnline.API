@@ -78,7 +78,9 @@ Disponible en `/Clientes/mis-clientes` para representantes activos. La consulta 
 | GET | `/api/Cliente/mis-clientes/paises-telefono` | Países y territorios con prefijo internacional |
 | POST | `/api/Cliente/mis-clientes/{cosabcli}/contacto` | Actualiza `correos`, `celular` o ambos con la `revision` vigente |
 
-La edición se autoriza por cartera en el servidor. Las carteras que llegan únicamente por consulta global se muestran como **Solo consulta**. La API comprueba el gestor y el estado del cliente en OPERSAB al guardar. Una revisión antigua devuelve `409`.
+El módulo toma los `CodigoGestor` activos del representante en `dbo.RepresentanteGestor` de DATAWEB. Consulta `dbo.clientes` en OPERSAB por `gestor` y excluye a los clientes con `estado = '9'`. La API vuelve a comprobar la asignación y el estado del cliente al guardar. Una revisión antigua devuelve `409`.
+
+Los administradores pueden asignar y retirar varios códigos de gestor desde **Gestión de representantes**. Los códigos retirados se marcan como inactivos en `dbo.RepresentanteGestor`.
 
 `dbo.clientes.emailcli` guarda la lista separada por `;` y admite 400 caracteres. `dbo.clientes.nucel` guarda un solo celular principal en formato internacional y admite 15 caracteres incluido `+`. El formulario acepta el número local con su país y también entradas internacionales como `001…` o `+001…` para el prefijo `+1`. Si el resultado supera el límite de `nucel`, la API muestra un error y conserva el valor existente. Se normalizan los celulares editados. Los datos históricos conservan sus valores hasta que se guarden cambios en el contacto correspondiente.
 
@@ -87,6 +89,8 @@ En la solicitud de actualización, omitir `correos` o `celular` conserva ese cam
 Los correos nuevos o modificados se validan individualmente. La API consulta el DNS configurado en el servidor para comprobar que el dominio tenga una ruta de correo. La comprobación del buzón individual requiere confirmación del destinatario.
 
 El editor reconoce los prefijos internacionales y las variantes de OPERSAB `051`, `51` y `511` con un celular peruano de nueve dígitos. Para `511` seguido de un móvil antiguo de Lima o Callao de ocho dígitos, ofrece una conversión por confirmar basada en el [cambio de numeración de 2008](https://www.regionpiura.gob.pe/documentos/aumento_digito.pdf#page=1). El valor original sigue visible en el editor y la conversión se aplica cuando el representante guarda el cambio.
+
+La firma por WhatsApp admite celulares extranjeros registrados con su prefijo internacional (`+` o `00`). Cada destinatario se envía a DocuSign con su código de país y número nacional. Los contactos de firmantes se consultan en REPLISAB, por lo que una edición en OPERSAB debe estar disponible en la réplica antes de utilizarla en una propuesta.
 
 ## Tokens
 

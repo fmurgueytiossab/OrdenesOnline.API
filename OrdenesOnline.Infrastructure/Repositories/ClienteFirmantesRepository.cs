@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 using OrdenesOnline.Infrastructure.Persistence;
-using System.Text.RegularExpressions;
 
 namespace OrdenesOnline.Infrastructure.Repositories;
 
@@ -34,26 +33,16 @@ public sealed class ClienteFirmantesRepository(OpersabDbContext context) : IClie
                 : "El nombre del cliente (nombres, apepat y apemat) debe tener entre 1 y 100 caracteres.");
         if (isJointAccount)
         {
-            var phones = rawPhones.Select(NormalizePhone).ToArray();
+            var phones = rawPhones.Select(TelefonoContacto.ParaFirma).ToArray();
             if (phones.Length is not (2 or 3) || phones.Any(p => p is null)
                 || phones.Distinct(StringComparer.Ordinal).Count() != phones.Length)
-                return new([], "La cuenta mancomunada necesita dos o tres celulares validos y distintos en clientes_apoderados.");
+                return new([], "La cuenta mancomunada necesita dos o tres celulares válidos y distintos en clientes_apoderados. Para celulares extranjeros, registre también el prefijo del país.");
             Array.Sort(phones, StringComparer.Ordinal);
             return new(phones.Select((phone, index) => new DocuSignContacto($"Titular{index + 1}", name, phone!)).ToArray());
         }
-        var phone = NormalizePhone(clientPhone);
+        var phone = TelefonoContacto.ParaFirma(clientPhone);
         if (phone is null)
-            return new([], "El cliente necesita un nombre y un celular valido en Opersab para recibir la firma por WhatsApp.");
+            return new([], "El cliente necesita un celular válido en OPERSAB para recibir la firma por WhatsApp. Para un celular extranjero, registre el número completo con el prefijo del país (por ejemplo, +44).");
         return new([new("Cliente", name, phone)]);
-    }
-
-    private static string? NormalizePhone(string? phone)
-    {
-        var digits = Regex.Replace(phone ?? "", "[\\s()+-]", "");
-        if (Regex.IsMatch(digits, "^9[0-9]{8}$")) return "+51" + digits;
-        if (Regex.IsMatch(digits, "^519[0-9]{8}$")) return "+" + digits;
-        // Opersab tambien almacena el prefijo de Peru como 051.
-        if (Regex.IsMatch(digits, "^0519[0-9]{8}$")) return "+" + digits[1..];
-        return null;
     }
 }

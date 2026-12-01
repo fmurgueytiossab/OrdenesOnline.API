@@ -1,6 +1,5 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using OrdenesOnline.Application.Services;
 using OrdenesOnline.Domain.DTO;
@@ -85,11 +84,13 @@ public sealed class ContactosClientesTests
                 INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,Activo) VALUES
                     ('Representante','10000001','r1@example.test',0x01,1),
                     ('Otro representante','10000002','r2@example.test',0x02,1),
-                    ('Baja','10000003','r3@example.test',0x03,0);
-                INSERT dbo.RepresentanteGestor(RepresentanteId,CodigoGestor,ModificadoPorId) VALUES (1,'G00001',1),(2,'G00002',1);
+                    ('Baja','10000003','r3@example.test',0x03,0),
+                    ('Sin gestor','10000004','r4@example.test',0x04,1);
+                INSERT dbo.RepresentanteGestor(RepresentanteId,CodigoGestor,ModificadoPorId,Activo)
+                    VALUES (1,'G00001',1,1),(1,'G00003',1,1),(1,'G00004',1,0),(2,'G00002',1,1),(3,'G00001',1,1);
                 INSERT dbo.GrupoRepresentante(Nombre,PuedeConsultarTodosClientes,ModificadoPorId) VALUES('Master',1,1);
                 INSERT dbo.GrupoRepresentanteMiembro(GrupoId,RepresentanteId,ModificadoPorId) VALUES(1,1,1);
-                INSERT dbo.CodeRepresentante(RepresentanteId,Cosabcli) VALUES(1,'000005');
+                INSERT dbo.CodeRepresentante(RepresentanteId,Cosabcli) VALUES(1,'000003'),(4,'000003');
                 """);
             await RepresentantesPersistenceTests.WithDatabase(async opersab =>
             {
@@ -105,34 +106,32 @@ public sealed class ContactosClientesTests
                         ('000004','Sin asignar','Vega','','Sin asignar','1','N','0','','',''),
                         ('000005','','','','Persona juridica','2','N','0','G00001','',''),
                         ('000006','Inactivo','Fernandez','','Persona inactiva','1','N','9','G00001','',''),
-                        ('000007','','','','Cuenta con marca M','1','M','0','G00001','','');
+                        ('000007','','','','Cuenta con marca M','1','M','0','G00003','',''),
+                        ('000008','Otro','','','Gestor retirado','1','N','0','G00004','','');
                     """);
 
                 await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(dataweb.ConnectionString).Options);
                 await using var clientDb = new OpersabContactosDbContext(new DbContextOptionsBuilder<OpersabContactosDbContext>().UseSqlServer(opersab.ConnectionString).Options);
                 var config = new RepresentantesConfiguracionRepository(app, TimeProvider.System);
-                ContactosClientesService Service(bool explicitGestores) => new(new ContactosClientesRepository(clientDb, app, config,
-                    new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-                    { ["Representantes:UsarGestoresExplicitos"] = explicitGestores.ToString() }).Build()), NullLogger<ContactosClientesService>.Instance, new Dominios());
-                var service = Service(true);
+                var service = new ContactosClientesService(new ContactosClientesRepository(clientDb, app, config),
+                    NullLogger<ContactosClientesService>.Instance, new Dominios());
                 var page = await service.ListarAsync(1, null, 2, 2, default);
-                Assert.Equal(5, page.Total);
+                Assert.Equal(3, page.Total);
                 Assert.Equal(2, page.Pagina);
-                Assert.Equal(2, page.Clientes.Count);
+                Assert.Single(page.Clientes);
                 var all = await service.ListarAsync(1, null, 1, 10, default);
-                Assert.Equal(["000001", "000002", "000003", "000004", "000007"], all.Clientes.Select(x => x.Cosabcli).Order().ToArray());
-                Assert.Equal(["000001", "000002", "000007"], all.Clientes.Where(x => x.PuedeEditar).Select(x => x.Cosabcli).Order().ToArray());
+                Assert.Equal(["000001", "000002", "000007"], all.Clientes.Select(x => x.Cosabcli).Order().ToArray());
+                Assert.All(all.Clientes, x => Assert.True(x.PuedeEditar));
                 Assert.All(all.Clientes.Where(x => x.Cosabcli is "000002" or "000007"), x => Assert.True(x.EsMancomunado));
-                Assert.Equal(["000001", "000002", "000007"], (await Service(false).ListarAsync(1, null, 1, 10, default))
-                    .Clientes.Select(x => x.Cosabcli).Order().ToArray());
+                Assert.Empty((await service.ListarAsync(4, null, 1, 10, default)).Clientes);
                 Assert.Equal(401, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ListarAsync(3, null, 1, 5, default))).StatusCode);
                 Assert.Equal("000003", Assert.Single((await service.ListarAsync(2, null, 1, 10, default)).Clientes).Cosabcli);
 
                 var natural = Assert.Single((await service.ListarAsync(1, "Ana Ruiz", 1, 5, default)).Clientes);
                 Assert.Equal("Garcia", natural.ApellidoPaterno);
                 Assert.Equal("Ruiz", natural.ApellidoMaterno);
-                Assert.Equal(403, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, "000003",
-                    new() { Revision = all.Clientes.Single(x => x.Cosabcli == "000003").Revision, Correos = [] }, default))).StatusCode);
+                Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, "000003",
+                    new() { Revision = "ajena", Correos = [] }, default))).StatusCode);
                 Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(2, natural.Cosabcli,
                     new() { Revision = natural.Revision, Correos = [] }, default))).StatusCode);
 
@@ -160,8 +159,12 @@ public sealed class ContactosClientesTests
 
                 clientDb.ChangeTracker.Clear();
                 await Execute(opersab, "UPDATE dbo.clientes SET gestor='G00002' WHERE cosabcli='000001';");
-                Assert.Equal(403, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, natural.Cosabcli,
+                Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, natural.Cosabcli,
                     new() { Revision = saved.Revision, Correos = [] }, default))).StatusCode);
+                await Execute(dataweb, "UPDATE dbo.RepresentanteGestor SET Activo=0 WHERE RepresentanteId=1 AND CodigoGestor='G00001';");
+                Assert.Equal("000007", Assert.Single((await service.ListarAsync(1, null, 1, 10, default)).Clientes).Cosabcli);
+                Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, joint.Cosabcli,
+                    new() { Revision = updated.Revision, Celular = new() { Pais = "PE", Numero = "987654321" } }, default))).StatusCode);
                 Assert.Equal("correo-legado", await Scalar(opersab, "SELECT emailcli FROM dbo.clientes WHERE cosabcli='000001';"));
             });
         });

@@ -1,6 +1,7 @@
 using System.Net.Mail;
 using Microsoft.Extensions.Logging;
 using OrdenesOnline.Domain.DTO;
+using OrdenesOnline.Domain.entities;
 using OrdenesOnline.Domain.interfaces;
 
 namespace OrdenesOnline.Application.Services;

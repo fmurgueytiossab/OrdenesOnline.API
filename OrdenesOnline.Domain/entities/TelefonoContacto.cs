@@ -1,9 +1,10 @@
+using System.Globalization;
 using OrdenesOnline.Domain.DTO;
 using PhoneNumbers;
 
-namespace OrdenesOnline.Application.Services;
+namespace OrdenesOnline.Domain.entities;
 
-internal static class TelefonoContacto
+public static class TelefonoContacto
 {
     private const int CapacidadNucel = 15;
     private static readonly PhoneNumberUtil PhoneUtil = PhoneNumberUtil.GetInstance();
@@ -57,11 +58,41 @@ internal static class TelefonoContacto
         return (pais, PhoneUtil.GetNationalSignificantNumber(phone), internacional, historico);
     }
 
+    public static string? ParaFirma(string? numero)
+    {
+        var entrada = ConPrefijoInternacional(Limpiar(numero ?? ""));
+        // Para teléfonos sin prefijo internacional explícito, se conservan solo las variantes peruanas ya admitidas.
+        entrada = entrada switch
+        {
+            { Length: 9 } when entrada.StartsWith('9') => "+51" + entrada,
+            { Length: 11 } when entrada.StartsWith("519", StringComparison.Ordinal) => "+" + entrada,
+            { Length: 12 } when entrada.StartsWith("0519", StringComparison.Ordinal) => "+" + entrada[1..],
+            { Length: 13 } when entrada.StartsWith("+0519", StringComparison.Ordinal) => "+" + entrada[2..],
+            _ => entrada
+        };
+        return ParseCelularInternacional(entrada) is null ? null : entrada;
+    }
+
+    public static (string CodigoPais, string NumeroNacional) SepararParaFirma(string internacional)
+    {
+        var phone = ParseCelularInternacional(internacional)
+            ?? throw new InvalidOperationException("El celular del firmante debe estar en formato internacional válido.");
+        return (phone.CountryCode.ToString(CultureInfo.InvariantCulture), PhoneUtil.GetNationalSignificantNumber(phone));
+    }
+
+    private static PhoneNumber? ParseCelularInternacional(string numero)
+    {
+        if (numero.Length > 16 || !numero.StartsWith('+')) return null;
+        var phone = Parse(numero, null);
+        return phone is not null && EsCelular(phone) && numero == PhoneUtil.Format(phone, PhoneNumberFormat.E164)
+            ? phone : null;
+    }
+
     private static bool EsCelular(PhoneNumber phone) =>
         PhoneUtil.GetNumberType(phone) is PhoneNumberType.MOBILE or PhoneNumberType.FIXED_LINE_OR_MOBILE;
 
     private static string Limpiar(string numero) =>
-        string.Concat(numero.Where(c => c is not (' ' or '\u00a0' or '-' or '.' or '(' or ')')));
+        string.Concat(numero.Where(c => !char.IsWhiteSpace(c) && c is not ('-' or '.' or '(' or ')')));
 
     private static string ConPrefijoInternacional(string entrada) => entrada switch
     {

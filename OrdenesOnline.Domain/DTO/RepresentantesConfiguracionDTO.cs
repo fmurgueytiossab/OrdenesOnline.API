@@ -33,6 +33,7 @@ public sealed class CambioRepresentante
     [StringLength(8)] public string? Dni { get; set; }
     [StringLength(4)] public string? CodigoTrabajador { get; set; }
     [StringLength(6)] public string CodigoGestor { get; set; } = "";
+    public string[]? CodigosGestor { get; set; }
     public int? GrupoPadreId { get; set; }
     public bool? PuedeConsultarTodosClientes { get; set; }
     public bool Activo { get; set; } = true;

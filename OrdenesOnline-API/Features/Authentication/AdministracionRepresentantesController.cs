@@ -47,9 +47,16 @@ public sealed class AdministracionRepresentantesController(RepresentantesConfigu
         {
             Tipo = tipo, RepresentanteId = representanteId, Revision = request.Revision,
             Nombre = request.Nombre, CorreoCorporativo = request.CorreoCorporativo, Dni = request.Dni,
-            CodigoTrabajador = request.CodigoTrabajador
+            CodigoTrabajador = request.CodigoTrabajador, CodigosGestor = request.CodigosGestor
         }, ct));
 
-    private static AdministracionRepresentantesDTO Project(int actor, ConfiguracionRepresentantes config) =>
-        new(config.Revision, actor, config.Usuarios.OrderBy(u => u.Nombre).ThenBy(u => u.RepresentanteId).ToArray());
+    private static AdministracionRepresentantesDTO Project(int actor, ConfiguracionRepresentantes config)
+    {
+        var gestores = config.Gestores.Where(g => g.Activo).ToLookup(g => g.RepresentanteId, g => g.CodigoGestor.Trim());
+        return new(config.Revision, actor, config.Usuarios.OrderBy(u => u.Nombre).ThenBy(u => u.RepresentanteId)
+            .Select(u => new RepresentanteAdministradoDTO(u.RepresentanteId, u.Nombre, u.CorreoCorporativo,
+                u.Dni, u.CodigoTrabajador, u.Activo, u.EsAdmin, u.EsExterno,
+                gestores[u.RepresentanteId].Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray()))
+            .ToArray());
+    }
 }

@@ -101,6 +101,7 @@ public sealed class DocuSignTests
     [InlineData("+51 999 999 999")]
     [InlineData("051999999999")]
     [InlineData(" 051 999 999 999 ")]
+    [InlineData("+051 999 999 999")]
     public void IndividualContacts_NormalizesPeruPrefixesAndSpaces(string rawPhone)
     {
         var result = ClienteFirmantesRepository.Resolve(null, "N", rawPhone, [], "Cliente", "Prueba");
@@ -109,10 +110,27 @@ public sealed class DocuSignTests
     }
 
     [Theory]
+    [InlineData("+44 7400 123456", "+447400123456")]
+    [InlineData("0044 7400 123456", "+447400123456")]
+    [InlineData("+1 (202) 555-0123", "+12025550123")]
+    [InlineData("+351 912 345 678", "+351912345678")]
+    [InlineData("+56 9 6123 4567", "+56961234567")]
+    [InlineData("+54 9 11 2345 6789", "+5491123456789")]
+    public void IndividualContacts_NormalizesForeignMobiles(string rawPhone, string expected)
+    {
+        var result = ClienteFirmantesRepository.Resolve(null, "N", rawPhone, [], "Cliente", "Prueba");
+        Assert.Null(result.Error);
+        Assert.Equal(expected, Assert.Single(result.Firmantes).Celular);
+    }
+
+    [Theory]
     [InlineData("05199999999")]
     [InlineData("0519999999999")]
     [InlineData("051899999999")]
     [InlineData("051999999999;988888888")]
+    [InlineData("+442079460123")]
+    [InlineData("+44447400123456")]
+    [InlineData("7400123456")]
     public void IndividualContacts_DoesNotAcceptMalformedPhonesWith051(string rawPhone)
     {
         var result = ClienteFirmantesRepository.Resolve(null, "N", rawPhone, [], "Cliente", "Prueba");
@@ -401,6 +419,30 @@ public sealed class DocuSignTests
         Assert.NotNull(result.EnvelopeId);
         Assert.Equal(1, fixture.Handler.CreateCalls);
         Assert.Equal(0, fixture.Handler.SendCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Send_UsesTheCallingCodeAndNationalNumberOfEachSigner(bool joint)
+    {
+        using var fixture = new Fixture(joint ? 3 : 1);
+        var repository = new FakeDocuSignRepository();
+        var service = fixture.Service(repository, new InternationalContacts(joint));
+        var plan = await service.PrepareAsync("C001", default);
+        var result = await service.SendAsync(Proposal(), Request(), plan, default);
+
+        Assert.True(result.Enviado);
+        using var draft = JsonDocument.Parse(fixture.Handler.Draft!);
+        var signers = draft.RootElement.GetProperty("compositeTemplates")[0].GetProperty("inlineTemplates")[0]
+            .GetProperty("recipients").GetProperty("signers");
+        var phones = signers.EnumerateArray().Select(signer => signer.GetProperty("phoneNumber"))
+            .Select(phone => (phone.GetProperty("countryCode").GetString(), phone.GetProperty("number").GetString())).ToArray();
+        if (joint)
+            Assert.Equal([("51", "999999999"), ("54", "91123456789"), ("56", "961234567")], phones);
+        else
+            Assert.Equal([("44", "7400123456")], phones);
+        Assert.Equal(plan.Firmantes.Select(s => s.Celular), repository.Signers.Select(s => s.Celular));
     }
 
     [Theory]
@@ -712,6 +754,13 @@ public sealed class DocuSignTests
                     new[] { "+51999999999", "+51988888888", "+51977777777" }[i - 1])).ToArray()));
     }
 
+    private sealed class InternationalContacts(bool joint) : IClienteFirmantesRepository
+    {
+        public Task<DocuSignContactos> GetAsync(string code, CancellationToken ct) => Task.FromResult(joint
+            ? ClienteFirmantesRepository.Resolve("Cuenta Juan y Miguel", "S", null, ["0056 9 6123 4567", "999999999", "+5491123456789"])
+            : ClienteFirmantesRepository.Resolve(null, "N", "+447400123456", [], "Cliente", "Prueba"));
+    }
+
     private sealed class Fixture : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "ordenes-docusign-" + Guid.NewGuid().ToString("N"));
@@ -743,8 +792,8 @@ public sealed class DocuSignTests
             Options = new(config);
             Handler = new(count, Account, Envelope); _http = new(Handler); Client = new(_http, Options);
         }
-        public DocuSignPropuestasService Service(FakeDocuSignRepository repo) =>
-            new(new Contacts(_count), repo, Client, Options, NullLogger<DocuSignPropuestasService>.Instance);
+        public DocuSignPropuestasService Service(FakeDocuSignRepository repo, IClienteFirmantesRepository? contacts = null) =>
+            new(contacts ?? new Contacts(_count), repo, Client, Options, NullLogger<DocuSignPropuestasService>.Instance);
         public DocuSignSobre Tracked() => new(1, 123, Envelope, Account, "completed", _count,
             Enumerable.Range(1, _count).Select(i => new DocuSignFirmante(i.ToString(), _count == 1 ? "Cliente" : $"Titular{i}",
                 "Cuenta", new[] { "+51999999999", "+51988888888", "+51977777777" }[i - 1], "sent")).ToArray());
