@@ -144,7 +144,6 @@ builder.Services.AddSingleton(sp => new DocuSignClient(
 builder.Services.AddScoped<IClienteFirmantesRepository, ClienteFirmantesRepository>();
 builder.Services.AddScoped<IPropuestaDocuSignRepository, PropuestaDocuSignRepository>();
 builder.Services.AddScoped<IDocuSignPropuestas, DocuSignPropuestasService>();
-builder.Services.AddScoped<DocuSignDocumentoService>();
 builder.Services.AddScoped<IPropuestaSeguimientoRepository, PropuestaSeguimientoRepository>();
 builder.Services.AddScoped<PropuestaSeguimientoService>();
 builder.Services.AddScoped<PropuestaCancelacionService>();
@@ -160,6 +159,8 @@ builder.Services.AddScoped<ValorService>();
 
 builder.Services.AddScoped<IClienteRepository, ClienteRepository>();
 builder.Services.AddScoped<ClienteService>();
+builder.Services.AddScoped<ISaldoClienteBvlRepository, SaldoClienteBvlRepository>();
+builder.Services.AddScoped<SaldoClienteBvlService>();
 builder.Services.AddScoped<IContactosClientesRepository, ContactosClientesRepository>();
 builder.Services.AddScoped<ContactosClientesService>();
 builder.Services.AddSingleton<IVerificadorDominioCorreo, VerificadorDominioCorreo>();

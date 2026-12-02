@@ -44,6 +44,11 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
             """, transaction, ("@propuesta", propuestaId), ("@envelope", envelopeId), ("@account", accountId),
             ("@template", templateId), ("@count", firmantes.Count));
         var id = Convert.ToInt64(await insert.ExecuteScalarAsync(ct));
+        await using var evento = Command(connection, """
+            INSERT dbo.PropuestaDocuSignEvento(PropuestaDocuSignId,EstadoNuevo,Origen)
+            VALUES(@id,'created','registro');
+            """, transaction, ("@id", id));
+        await evento.ExecuteNonQueryAsync(ct);
         foreach (var signer in firmantes)
         {
             await using var command = Command(connection, """
@@ -81,13 +86,20 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
     {
         // Send ya fue aceptado por DocuSign. No sobrescribir un webhook mas avanzado
         // ni inventar FechaCambioEstadoUtc, que pertenece al estado informado por el proveedor.
-        await using var command = Command(await Connection(ct), """
+        var connection = await Connection(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var command = Command(connection, """
+            DECLARE @Cambios TABLE(Id bigint, Antes varchar(30), Despues varchar(30));
             UPDATE dbo.PropuestaDocuSign
             SET EstadoSobre=CASE WHEN EstadoSobre='created' THEN 'sent' ELSE EstadoSobre END,
                 FechaEnvioUtc=COALESCE(FechaEnvioUtc,SYSUTCDATETIME())
+            OUTPUT inserted.PropuestaDocuSignId,deleted.EstadoSobre,inserted.EstadoSobre INTO @Cambios
             WHERE PropuestaId=@id AND EnvelopeId=@envelope AND EsVigente=1;
-            """, null, ("@id", propuestaId), ("@envelope", envelopeId));
+            INSERT dbo.PropuestaDocuSignEvento(PropuestaDocuSignId,EstadoAnterior,EstadoNuevo,Origen)
+            SELECT Id,Antes,Despues,'envio' FROM @Cambios WHERE Antes<>Despues;
+            """, transaction, ("@id", propuestaId), ("@envelope", envelopeId));
         await command.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 
     public async Task<bool> HasAsync(int propuestaId, CancellationToken ct)
@@ -133,24 +145,35 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
         await LockProposalState(connection, transaction, sobre.PropuestaId, ct);
         // Bloqueo por sobre, eventos duplicados y consultas concurrentes no hacen retroceder un estado terminal.
         await using var update = Command(connection, """
+            DECLARE @Cambios TABLE(Antes varchar(30), Despues varchar(30));
             UPDATE dbo.PropuestaDocuSign WITH (UPDLOCK,HOLDLOCK)
             SET EstadoSobre=@state,FechaCambioEstadoUtc=@date,
                 FechaEnvioUtc=COALESCE(FechaEnvioUtc,@sent),
                 FechaCompletadoUtc=CASE WHEN @state='completed' THEN COALESCE(@completed,@date) ELSE FechaCompletadoUtc END
+            OUTPUT deleted.EstadoSobre,inserted.EstadoSobre INTO @Cambios
             WHERE PropuestaDocuSignId=@id AND EsVigente=1
               AND (FechaCambioEstadoUtc IS NULL OR FechaCambioEstadoUtc<=@date)
               AND (EstadoSobre='created' OR @state<>'created')
               AND (EstadoSobre NOT IN ('completed','declined','voided') OR EstadoSobre=@state);
+            INSERT dbo.PropuestaDocuSignEvento(PropuestaDocuSignId,EstadoAnterior,EstadoNuevo,Origen,FechaProveedorUtc)
+            SELECT @id,Antes,Despues,'docusign',@providerDate FROM @Cambios WHERE Antes<>Despues;
+            SELECT COUNT(*) FROM @Cambios;
             """, transaction, ("@id", sobre.Id), ("@state", estado.Estado), ("@date", estado.FechaCambioEstadoUtc),
-            ("@completed", estado.CompletadoUtc), ("@sent", estado.FechaEnvioUtc));
-        if (await update.ExecuteNonQueryAsync(ct) == 0) { await transaction.CommitAsync(ct); return; }
+            ("@completed", estado.CompletadoUtc), ("@sent", estado.FechaEnvioUtc),
+            ("@providerDate", estado.FechaCambioEstadoInformada ? estado.FechaCambioEstadoUtc : null));
+        if (Convert.ToInt32(await update.ExecuteScalarAsync(ct)) == 0) { await transaction.CommitAsync(ct); return; }
         foreach (var s in estado.Firmantes)
         {
             await using var signer = Command(connection, """
+                DECLARE @Cambios TABLE(Funcion varchar(30),Antes varchar(30),Despues varchar(30));
                 UPDATE dbo.PropuestaDocuSignFirmante
                 SET EstadoFirmante=@state,FechaFirmaUtc=COALESCE(@signed,FechaFirmaUtc)
+                OUTPUT inserted.Funcion,deleted.EstadoFirmante,inserted.EstadoFirmante INTO @Cambios
                 WHERE PropuestaDocuSignId=@id AND RecipientId=@recipient
                   AND (EstadoFirmante NOT IN ('completed','declined') OR EstadoFirmante=@state);
+                INSERT dbo.PropuestaDocuSignEvento
+                    (PropuestaDocuSignId,RecipientId,Funcion,EstadoAnterior,EstadoNuevo,Origen,FechaProveedorUtc)
+                SELECT @id,@recipient,Funcion,Antes,Despues,'docusign',@signed FROM @Cambios WHERE Antes<>Despues;
                 """, transaction, ("@id", sobre.Id), ("@recipient", s.RecipientId), ("@state", s.Estado),
                 ("@signed", s.FechaFirmaUtc));
             await signer.ExecuteNonQueryAsync(ct);
@@ -171,13 +194,4 @@ public sealed class PropuestaDocuSignRepository(AppDbContext context) : IPropues
         await transaction.CommitAsync(ct);
     }
 
-    public async Task<DocuSignSobre?> FindByProposalAsync(int propuestaId, Guid accountId, CancellationToken ct)
-    {
-        await using var command = Command(await Connection(ct), """
-            SELECT EnvelopeId FROM dbo.PropuestaDocuSign
-            WHERE PropuestaId=@id AND AccountId=@account AND EsVigente=1;
-            """, null, ("@id", propuestaId), ("@account", accountId));
-        var envelope = await command.ExecuteScalarAsync(ct);
-        return envelope is Guid id ? await FindAsync(id, accountId, ct) : null;
-    }
 }

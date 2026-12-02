@@ -113,7 +113,10 @@ public sealed class AdministracionRepresentantesTests
             var firstReset = (await representativeService.CreatePasswordResetTokenAsync(row.CorreoCorporativo, default))!.Value.Token;
             const string password = "Initial-Password-For-Test";
             Assert.True(await representativeService.UpdatePasswordByToken(firstReset.Value, password));
+            Assert.False(await representativeService.UpdatePasswordByToken(firstReset.Value, password));
             Assert.Equal(1, (await representatives.Login(row.CorreoCorporativo, password))?.IsValid);
+            Assert.Equal(0, (await representatives.Login(row.CorreoCorporativo, "clave incorrecta"))?.IsValid);
+            Assert.Null(await representatives.Login("sin-cuenta@example.test", password));
             var pendingReset = await tokens.CreatePasswordResetTokenAsync(row.RepresentanteId);
 
             request.Nombre = "Nombre actualizado";
@@ -170,6 +173,29 @@ public sealed class AdministracionRepresentantesTests
                 Assert.DoesNotContain("Password", entry.AntesJson ?? "");
                 Assert.DoesNotContain("Password", entry.DespuesJson);
             });
+
+            await using var accessCommand = new SqlCommand("""
+                SELECT RepresentanteId,Evento,Exitoso,FechaUtc
+                FROM dbo.RepresentanteAccesoAuditoria ORDER BY EventoId;
+                """, connection);
+            await using var events = await accessCommand.ExecuteReaderAsync();
+            var access = new List<(int? RepresentativeId, string Event, bool Success)>();
+            while (await events.ReadAsync())
+            {
+                Assert.False(events.IsDBNull(3));
+                access.Add((events.IsDBNull(0) ? null : events.GetInt32(0), events.GetString(1), events.GetBoolean(2)));
+            }
+            Assert.Equal([
+                (row.RepresentanteId, "recuperacion_completada", true),
+                (row.RepresentanteId, "login", true),
+                (row.RepresentanteId, "login", false),
+                (null, "login", false),
+                (row.RepresentanteId, "login", true),
+                (row.RepresentanteId, "recuperacion_completada", true),
+                (row.RepresentanteId, "login", true),
+                (row.RepresentanteId, "login", false),
+                (row.RepresentanteId, "login", true)
+            ], access);
         });
 
     private static async Task<TokenValidatedContext> ValidateSession(AppDbContext db, int id, string email, long? revision)

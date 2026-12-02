@@ -12,7 +12,7 @@ public sealed record DocuSignFirmante(string RecipientId, string Funcion, string
 public sealed record DocuSignSobre(long Id, int PropuestaId, Guid EnvelopeId, Guid AccountId,
     string Estado, int FirmasRequeridas, IReadOnlyList<DocuSignFirmante> Firmantes);
 public sealed record DocuSignEstado(string Estado, DateTime FechaCambioEstadoUtc, DateTime? CompletadoUtc,
-    IReadOnlyList<DocuSignFirmante> Firmantes, DateTime? FechaEnvioUtc = null);
+    IReadOnlyList<DocuSignFirmante> Firmantes, DateTime? FechaEnvioUtc = null, bool FechaCambioEstadoInformada = true);
 
 public interface IClienteFirmantesRepository
 {
@@ -35,5 +35,4 @@ public interface IPropuestaDocuSignRepository
     Task<bool> HasAsync(int propuestaId, CancellationToken ct);
     Task<DocuSignSobre?> FindAsync(Guid envelopeId, Guid accountId, CancellationToken ct);
     Task ApplyAsync(DocuSignSobre sobre, DocuSignEstado estado, CancellationToken ct);
-    Task<DocuSignSobre?> FindByProposalAsync(int propuestaId, Guid accountId, CancellationToken ct);
 }

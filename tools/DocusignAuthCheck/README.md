@@ -35,15 +35,9 @@ El estado `completed` indica que todas las acciones requeridas terminaron.
 Ante un timeout de envio, revisa Acuerdos en DocuSign antes de repetir: el sobre
 puede haberse creado. La utilidad no reintenta automaticamente el POST.
 
-## Descarga directa desde el API
+## Comprobaciones locales
 
-La utilidad conserva autenticacion, prueba de envio y consulta de estado.
-Se retiraron --download y --watch y el archivado de PDF/metadatos en disco.
-Para descargar usar GET /api/Propuesta/{propuestaId}/documento con el JWT del
-representante y el backend actualizado. La descarga depende de DocuSign y solo
-se permite cuando el sobre vigente tiene todas las firmas completas.
-
-Comprobaciones locales con un servidor simulado, sin credenciales ni envios:
+El siguiente comando ejecuta las comprobaciones con un servidor simulado, sin credenciales ni envíos.
 
 ```powershell
 dotnet run --project .\tools\DocusignTemplateTestChecks\DocusignTemplateTestChecks.csproj

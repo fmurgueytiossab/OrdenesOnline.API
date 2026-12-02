@@ -7,7 +7,10 @@ public sealed record ContactoClienteDTO(
     string Cosabcli, string Nombres, string ApellidoPaterno, string ApellidoMaterno,
     bool EsMancomunado, string Descripcion, IReadOnlyList<string> Correos, string Celular,
     string? PaisCelular, string NumeroNacional, bool PuedeEditar, string Revision,
-    string? CelularSugerido, bool CelularHistorico);
+    string? CelularSugerido, bool CelularHistorico, IReadOnlyList<FirmanteContactoDTO> Firmantes);
+
+public sealed record FirmanteContactoDTO(decimal Item, string TipoApo, string NombreCompleto,
+    string Celular, string? PaisCelular, string NumeroNacional, string? CelularSugerido, bool CelularHistorico);
 
 public sealed record PaginaContactosDTO(
     int Pagina, int TamanoPagina, int Total, IReadOnlyList<ContactoClienteDTO> Clientes);
@@ -23,6 +26,20 @@ public sealed class ActualizarContactoRequest
     [MaxLength(200)]
     public string?[]? Correos { get; init; }
 
+    public EditarCelularRequest? Celular { get; init; }
+
+    public EditarCelularFirmanteRequest?[]? CelularesFirmantes { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class EditarCelularFirmanteRequest
+{
+    public required decimal Item { get; init; }
+
+    [Required, StringLength(2)]
+    public string TipoApo { get; init; } = "";
+
+    [Required]
     public EditarCelularRequest? Celular { get; init; }
 }
 

@@ -66,7 +66,7 @@ Email__Pass
 
 Las credenciales que estuvieron versionadas deben rotarse aunque ya no aparezcan en los archivos actuales, porque siguen existiendo en el historial de Git.
 
-`ConnectionStrings__REPLISAB` apunta a la réplica y alimenta las consultas existentes de clientes, carteras, valores, firmantes y seguimiento. `ConnectionStrings__OPERSAB` apunta a la base operativa y se usa para consultar y guardar los contactos de **Mis clientes**. Para ese módulo la cuenta SQL necesita lectura en `dbo.clientes` y permiso de actualización en `emailcli` y `nucel`. `ConnectionStrings__DefaultConnection` mantiene DATAWEB para autenticación, configuración y propuestas.
+`ConnectionStrings__REPLISAB` apunta a la réplica y alimenta las consultas existentes de clientes, carteras, valores, firmantes y seguimiento. `ConnectionStrings__OPERSAB` apunta a la base operativa y se usa para consultar y guardar los contactos de **Mis clientes**. La cuenta SQL de OPERSAB necesita lectura en `dbo.clientes` y `dbo.clientes_apoderados`, y permiso de actualización en `dbo.clientes.emailcli`, `dbo.clientes.nucel` y `dbo.clientes_apoderados.nucel`. `ConnectionStrings__DefaultConnection` mantiene DATAWEB para autenticación, configuración y propuestas.
 
 ## Mis clientes
 
@@ -84,13 +84,25 @@ Los administradores pueden asignar y retirar varios códigos de gestor desde **G
 
 `dbo.clientes.emailcli` guarda la lista separada por `;` y admite 400 caracteres. `dbo.clientes.nucel` guarda un solo celular principal en formato internacional y admite 15 caracteres incluido `+`. El formulario acepta el número local con su país y también entradas internacionales como `001…` o `+001…` para el prefijo `+1`. Si el resultado supera el límite de `nucel`, la API muestra un error y conserva el valor existente. Se normalizan los celulares editados. Los datos históricos conservan sus valores hasta que se guarden cambios en el contacto correspondiente.
 
-En la solicitud de actualización, omitir `correos` o `celular` conserva ese campo. `correos: []` limpia la lista y `celular` con `numero: ""` limpia el celular. Los contactos de cuentas mancomunadas se guardan en la misma fila de `dbo.clientes`.
+En la solicitud de actualización, omitir `correos` o `celular` conserva ese campo. `correos: []` limpia la lista y `celular` con `numero: ""` limpia el celular principal. En una cuenta mancomunada, `celularesFirmantes` contiene únicamente los cambios enviados, cada uno con `item`, `tipoApo` y `celular`. El guardado identifica la fila por `cosabcli`, `item` y `tipo_apo`. La revisión incluye los contactos de los firmantes.
+
+Cada guardado que cambia algún dato genera una fila `contacto-cliente` en `dbo.RepresentanteConfiguracionAuditoria` de DATAWEB. La fila registra el representante, el código de cliente y la fecha UTC. El JSON guarda las columnas cambiadas y, cuando corresponde, `item` y `tipoApo` de los firmantes editados. Los correos y celulares se guardan como parte del contacto en OPERSAB.
 
 Los correos nuevos o modificados se validan individualmente. La API consulta el DNS configurado en el servidor para comprobar que el dominio tenga una ruta de correo. La comprobación del buzón individual requiere confirmación del destinatario.
 
 El editor reconoce los prefijos internacionales y las variantes de OPERSAB `051`, `51` y `511` con un celular peruano de nueve dígitos. Para `511` seguido de un móvil antiguo de Lima o Callao de ocho dígitos, ofrece una conversión por confirmar basada en el [cambio de numeración de 2008](https://www.regionpiura.gob.pe/documentos/aumento_digito.pdf#page=1). El valor original sigue visible en el editor y la conversión se aplica cuando el representante guarda el cambio.
 
-La firma por WhatsApp admite celulares extranjeros registrados con su prefijo internacional (`+` o `00`). Cada destinatario se envía a DocuSign con su código de país y número nacional. Los contactos de firmantes se consultan en REPLISAB, por lo que una edición en OPERSAB debe estar disponible en la réplica antes de utilizarla en una propuesta.
+La firma por WhatsApp admite celulares extranjeros registrados con su prefijo internacional (`+` o `00`). Cada destinatario se envía a DocuSign con su código de país y número nacional. **Nueva orden** muestra el nombre completo y el celular de cada firmante a partir de REPLISAB. Una edición en OPERSAB debe estar disponible en la réplica antes de utilizarla en una propuesta.
+
+## Saldos y tenencia referencial para órdenes BVL
+
+En **Nueva orden**, las compras y ventas en BVL muestran los saldos de cuenta corriente en soles y dólares. En Venta, al confirmar el instrumento también se muestra su tenencia estimada y se puede actualizar la consulta. Las rutas `GET /api/Cliente/{cosabcli}/saldos-bvl` y `GET /api/Cliente/{cosabcli}/tenencia-bvl?instrumento=VOLCABC1` validan el alcance de cartera y consultan con el día de Lima. La ruta de saldo por moneda sigue disponible para consumidores existentes.
+
+Los saldos leen OPERSAB para la empresa `019` y usan `dbo.fn_getSaldoCta`, la función que alimenta `sdomn` y `sdome` en `dbo.usp_ctacte_saldos`. Cada saldo conserva su moneda y su signo contable.
+
+La base de tenencia reproduce `dbn_tendisp` de `dbo.usp_val_tenencia_por_cliente_new` para acciones y de `dbo.usp_val_tenencia_bonos_basico` para bonos del catálogo BVL. La consulta se acota al instrumento seleccionado y a la custodia CAVALI (`comer = '01'`). Añade las compras y resta las ventas ejecutadas de `dbo.elex_rueda_2_tmp` para el día de Lima. Usa `dbo.asignacion` y `dbo.movval` para descontar las porciones de la ejecución ya contabilizadas en la base. La lectura de ELEX y de los movimientos se hace en una sola consulta en OPERSAB operativo.
+
+La cuenta SQL de OPERSAB requiere lectura de `dbo.clientes`, `dbo.parini`, `dbo.valores`, `dbo.movval`, `dbo.trnval`, `dbo.asignacion` y `dbo.elex_rueda_2_tmp`, además de permiso para invocar `dbo.fn_getSaldoCta`. Los valores mostrados son informativos.
 
 ## Tokens
 
@@ -115,31 +127,10 @@ dotnet test OrdenesOnline.Tests/OrdenesOnline.Tests.csproj --no-restore
 dotnet list OrdenesOnline-API/OrdenesOnline-API.slnx package --vulnerable --include-transitive
 ```
 
-## PDF firmado de DocuSign
+## Auditoría de firma y acceso
 
-GET /api/Propuesta/{propuestaId}/documento requiere Authorization: Bearer <JWT>.
-Devuelve application/pdf con Content-Disposition: attachment y nombre
-Propuesta-{propuestaId}.pdf. El cliente pertenece a la cartera actual del
-representante, el sobre debe ser el vigente de la cuenta configurada, estar
-completed y tener todas las firmas completas. Se consulta tambien el estado
-actual en DocuSign antes de obtener documents/combined?certificate=true.
-Referencia del proveedor: https://www.docusign.com/blog/developers/dsdev-common-api-tasks-downloading-documents
+`dbo.PropuestaDocuSignEvento` registra los cambios de estado de cada sobre y firmante. `dbo.RepresentanteAccesoAuditoria` registra los intentos de inicio de sesión y las recuperaciones de contraseña completadas en el portal Representantes. Ambos historiales comienzan al publicar la API actualizada.
 
-La solicitud mantiene el PDF solo en memoria (limite 50 MB y 45 segundos para
-la descarga), valida su cabecera y lo devuelve al navegador sin guardarlo en
-disco ni actualizar tablas. Las respuestas indican no almacenar en cache.
-Cada clic depende de la disponibilidad y retencion del documento en DocuSign.
+Se retiró la ruta de descarga de documentos firmados. El envío de sobres, las firmas y el seguimiento de estado continúan a través de DocuSign.
 
-- 401: JWT ausente/invalido o representante inexistente.
-- 404: propuesta/documento no encontrado o fuera de la cartera autorizada.
-- 409: sobre sin completar o sin todas las firmas.
-- 502: fallo de DocuSign, PDF invalido, limite de tamano o timeout de descarga.
-
-El frontend debe solicitar un Blob enviando el JWT y disparar la descarga con
-un enlace temporal; abrir la URL en una pestaña no agrega el Bearer token.
-No se modifico el frontend en este cambio.
-
-Se retiro el archivado automatico, sus columnas y SignedDocumentsPath.
-El esquema final esta consolidado en Database/Create OrdenesOnline.Api.sql,
-seguido de Database/Seed OrdenesOnline.Api.sql para una instalacion nueva.
-El Create requiere una base vacia y no actualiza bases existentes; ver Database/README.md.
+Para la copia existente de DATAWEB en Test, aplicar el Update consolidado antes de publicar la API. [Actualización de DATAWEB](Database/README.md#actualizar-una-copia-de-dataweb-restaurada-en-test)

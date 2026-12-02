@@ -10,7 +10,7 @@ namespace OrdenesOnline.Tests;
 public sealed class ConsolidatedUpdateTests
 {
     [LocalDbFact]
-    public async Task RestoredCopyOnlyAddsMissingCancellationSchemaAndPreservesExistingData()
+    public async Task RestoredCopyAddsMissingCancellationAndAuditSchemaAndPreservesExistingData()
     {
         await RepresentantesPersistenceTests.WithDatabase(async db =>
         {
@@ -18,6 +18,7 @@ public sealed class ConsolidatedUpdateTests
             await Execute(db, """
                 ALTER TABLE dbo.Propuesta DROP CONSTRAINT FK_Propuesta_CanceladoPorRepresentanteId;
                 ALTER TABLE dbo.Propuesta DROP COLUMN CanceladoPorRepresentanteId;
+                DROP TABLE dbo.PropuestaDocuSignEvento, dbo.RepresentanteAccesoAuditoria;
                 INSERT dbo.UserRepresentante(Nombre,Dni,Correo_Corporativo,Password,EsAdmin)
                 VALUES('Usuario de la copia','70000007','copia@example.com',0x0102,0);
                 INSERT dbo.Propuesta(Fecha_Registro,Nombre_Operador,Correo_Corporativo,Cosabcli,Tipo,Instrumento,
@@ -29,8 +30,11 @@ public sealed class ConsolidatedUpdateTests
 
             Assert.Equal("REVISION_ESQUEMA", await Scalar(db, sql));
             Assert.Equal("", await Scalar(db, "SELECT COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId')"));
+            Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM sys.tables WHERE name IN('PropuestaDocuSignEvento','RepresentanteAccesoAuditoria')"));
             Assert.Equal("ESQUEMA_APLICADO", await Scalar(db, Apply(sql)));
             Assert.Equal("4", await Scalar(db, "SELECT COL_LENGTH('dbo.Propuesta','CanceladoPorRepresentanteId')"));
+            Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.PropuestaDocuSignEvento"));
+            Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.RepresentanteAccesoAuditoria"));
             Assert.Equal("1", await Scalar(db, """
                 SELECT COUNT(*) FROM dbo.Propuesta WHERE Estado='Cancelado' AND Cantidad=10
                 AND CanceladoPorRepresentanteId IS NULL;
@@ -207,6 +211,23 @@ public sealed class ConsolidatedUpdateTests
                 Assert.Equal(newPassword,await Scalar(db,"SELECT CONVERT(varchar(max),Password,2) FROM dbo.UserRepresentante WHERE CodigoTrabajador='0003'"));
                 Assert.Equal("7",await Scalar(db,"SELECT COUNT(*) FROM dbo.ReglaResponsable WHERE Activo=1"));
                 Assert.Equal("2",await Scalar(db,"SELECT COUNT(*) FROM dbo.RepresentanteConfiguracionAuditoria WHERE Entidad='actualizacion_consolidada'"));
+
+                var update = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Database", "Update OrdenesOnline.Api.sql"));
+                var configuredTarget = update.Replace("DECLARE @ServidorEsperado sysname=N'SvrBD011';",
+                    @"DECLARE @ServidorEsperado sysname=N'OTRO_SERVIDOR\OTRA_INSTANCIA';", StringComparison.Ordinal);
+                var wrongTarget = await Assert.ThrowsAsync<SqlException>(() => Execute(db, configuredTarget));
+                Assert.Equal(51200, wrongTarget.Number);
+                Assert.Contains(@"Destino esperado: servidor OTRO_SERVIDOR\OTRA_INSTANCIA, base DATAWEB.", wrongTarget.Message);
+                Assert.Contains($", base {db.Database}.", wrongTarget.Message);
+                update = await ReadDeliveredScript(db, "Update OrdenesOnline.Api.sql");
+                Assert.Equal("REVISION_ESQUEMA", await Scalar(db, update));
+                Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM sys.tables WHERE name IN('PropuestaDocuSignEvento','RepresentanteAccesoAuditoria')"));
+                Assert.Equal("ESQUEMA_APLICADO", await Scalar(db, Apply(update)));
+                Assert.Equal("AL_DIA", await Scalar(db, Apply(update)));
+                Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.PropuestaDocuSignEvento"));
+                Assert.Equal("0", await Scalar(db, "SELECT COUNT(*) FROM dbo.RepresentanteAccesoAuditoria"));
+                Assert.Equal("4", await Scalar(db, "SELECT COUNT(*) FROM dbo.UserRepresentante"));
+
                 var installedSchema=await RepresentantesPersistenceTests.Schema(db);
                 await RepresentantesPersistenceTests.WithDatabase(async fresh=>
                 {

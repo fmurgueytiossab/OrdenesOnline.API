@@ -1,7 +1,7 @@
 /*
     OrdenesOnline.API - CREATE consolidado, version 2026-11-16.
     Seleccionar primero una base SQL Server vacia destinada al API.
-    Este archivo crea quince tablas y cinco procedimientos, incluidos representantes/grupos/reglas y consulta global. No crea bases ni carga personas.
+    Este archivo crea diecisiete tablas y cinco procedimientos, incluidos representantes/grupos/reglas, consulta global y auditoría. No crea bases ni carga personas.
     Rechaza una instalacion que ya contenga cualquiera de estos objetos.
     Todo se crea en una transaccion; no es un script de actualizacion. Para datos y configuracion se utiliza el unico Update OrdenesOnline.Api.sql.
 
@@ -19,7 +19,8 @@ IF EXISTS (
         (N'Propuesta',N'UserRepresentante',N'CodeRepresentante',N'Token',
          N'RepresentanteGestor',N'GrupoRepresentante',N'GrupoRepresentanteMiembro',N'RepresentantePerfilRenta',
          N'ReglaResponsable',N'ReglaResponsableOpcion',N'MotivoAusencia',N'RepresentanteAusencia',N'RepresentanteConfiguracionAuditoria',
-         N'PropuestaDocuSign',N'PropuestaDocuSignFirmante',N'usp_EncryptText',N'usp_DecryptText',
+         N'PropuestaDocuSign',N'PropuestaDocuSignFirmante',N'PropuestaDocuSignEvento',N'RepresentanteAccesoAuditoria',
+         N'usp_EncryptText',N'usp_DecryptText',
          N'usp_getRepresentantePassword',N'usp_isValidRepresentantePassword',N'usp_updateRepresentantePassword')
 )
     THROW 51000, 'Ya existen objetos de OrdenesOnline.API. Este script es de creacion inicial, no de actualizacion.', 1;
@@ -154,6 +155,39 @@ BEGIN TRY
             CHECK (LEN(LTRIM(RTRIM(Celular))) > 0)
     );
 
+
+    CREATE TABLE dbo.PropuestaDocuSignEvento
+    (
+        EventoId bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_PropuestaDocuSignEvento PRIMARY KEY,
+        PropuestaDocuSignId bigint NOT NULL,
+        RecipientId varchar(64) NULL,
+        Funcion varchar(30) NULL,
+        EstadoAnterior varchar(30) NULL,
+        EstadoNuevo varchar(30) NOT NULL,
+        Origen varchar(16) NOT NULL,
+        FechaUtc datetime2(3) NOT NULL CONSTRAINT DF_PropuestaDocuSignEvento_FechaUtc DEFAULT (SYSUTCDATETIME()),
+        FechaProveedorUtc datetime2(3) NULL,
+        CONSTRAINT FK_PropuestaDocuSignEvento_Sobre FOREIGN KEY (PropuestaDocuSignId)
+            REFERENCES dbo.PropuestaDocuSign(PropuestaDocuSignId),
+        CONSTRAINT CK_PropuestaDocuSignEvento_Cambio CHECK (EstadoAnterior IS NULL OR EstadoAnterior <> EstadoNuevo),
+        CONSTRAINT CK_PropuestaDocuSignEvento_Origen CHECK (Origen IN ('registro', 'envio', 'docusign'))
+    );
+    CREATE INDEX IX_PropuestaDocuSignEvento_Sobre ON dbo.PropuestaDocuSignEvento(PropuestaDocuSignId, EventoId);
+
+    CREATE TABLE dbo.RepresentanteAccesoAuditoria
+    (
+        EventoId bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_RepresentanteAccesoAuditoria PRIMARY KEY,
+        RepresentanteId int NULL,
+        Evento varchar(24) NOT NULL,
+        Exitoso bit NOT NULL,
+        FechaUtc datetime2(3) NOT NULL CONSTRAINT DF_RepresentanteAccesoAuditoria_FechaUtc DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT FK_RepresentanteAccesoAuditoria_Representante FOREIGN KEY (RepresentanteId)
+            REFERENCES dbo.UserRepresentante(RepresentanteId),
+        CONSTRAINT CK_RepresentanteAccesoAuditoria_Evento CHECK (
+            (Evento = 'login' AND (Exitoso = 0 OR RepresentanteId IS NOT NULL))
+            OR (Evento = 'recuperacion_completada' AND Exitoso = 1 AND RepresentanteId IS NOT NULL))
+    );
+    CREATE INDEX IX_RepresentanteAccesoAuditoria_Representante ON dbo.RepresentanteAccesoAuditoria(RepresentanteId, EventoId);
 
     -- SQL dinamico mantiene CREATE PROCEDURE como primer comando de su lote,
     -- sin GO y dentro de la misma transaccion de instalacion.

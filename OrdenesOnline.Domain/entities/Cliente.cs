@@ -12,6 +12,11 @@ public sealed class Cliente
                string.Equals(normalizedValue, "M", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static string NombreCompleto(string? nombres, string? apepat, string? apemat) =>
+        string.Join(' ', new[] { nombres, apepat, apemat }
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value!.Trim()));
+
     [Key]
     [Column("cosabcli")]
     public string Cosabcli { get; set; } = string.Empty;

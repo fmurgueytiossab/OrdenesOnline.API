@@ -1,3 +1,5 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using OrdenesOnline.Domain.DTO;
 using OrdenesOnline.Domain.entities;
@@ -82,20 +84,24 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
         // Los procedimientos de cuenta heredados limitan el correo a 50 caracteres y la clave descifrada a 20.
         var results = await _context.Set<PasswordValidationResult>()
             .FromSqlInterpolated($"""
-                DECLARE @id int, @encrypted varbinary(max), @decrypted nvarchar(max), @revisionEstado bigint;
-                SELECT @id = u.RepresentanteId, @encrypted = u.[Password], @revisionEstado = COALESCE(a.AuditoriaId, 0)
+                DECLARE @id int, @activa bit, @encrypted varbinary(max), @decrypted nvarchar(max), @revisionEstado bigint;
+                SELECT @id = u.RepresentanteId, @activa = u.Activo, @encrypted = u.[Password],
+                    @revisionEstado = COALESCE(a.AuditoriaId, 0)
                 FROM dbo.UserRepresentante u WITH (HOLDLOCK)
                 OUTER APPLY (
                     SELECT TOP (1) AuditoriaId FROM dbo.RepresentanteConfiguracionAuditoria
                     WHERE Entidad = 'usuario' AND Clave = CONVERT(varchar(80), u.RepresentanteId)
                     ORDER BY AuditoriaId DESC
                 ) a
-                WHERE u.Correo_Corporativo = {correo} AND u.Activo = 1;
-                IF @id IS NOT NULL
+                WHERE u.Correo_Corporativo = {correo};
+                IF @activa = 1
                     EXEC dbo.usp_DecryptText @encrypted, @decrypted OUTPUT;
-                SELECT CASE WHEN @decrypted = {password} THEN 1 ELSE 0 END AS IsValid, @id AS RepresentanteId,
+                DECLARE @valido int = CASE WHEN @decrypted = {password} THEN 1 ELSE 0 END;
+                INSERT dbo.RepresentanteAccesoAuditoria(RepresentanteId,Evento,Exitoso)
+                VALUES(@id,'login',@valido);
+                SELECT @valido AS IsValid, @id AS RepresentanteId,
                     @revisionEstado AS RevisionEstado
-                WHERE @id IS NOT NULL;
+                WHERE @activa = 1;
                 """)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -108,16 +114,25 @@ public sealed class RepresentanteRepository : IRepresentanteRepository
         string password,
         CancellationToken cancellationToken = default)
     {
-        var rowsAffected = await _context.Database.ExecuteSqlInterpolatedAsync($"""
+        // En el flujo de recuperación se reutiliza la transacción que consume el token.
+        await using var transaction = _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync(cancellationToken) : null;
+        var actualizado = new SqlParameter("@actualizado", SqlDbType.Bit) { Direction = ParameterDirection.Output };
+        await _context.Database.ExecuteSqlInterpolatedAsync($"""
             DECLARE @encrypted varbinary(max);
+            DECLARE @actualizados TABLE(RepresentanteId int NOT NULL);
             EXEC dbo.usp_EncryptText {password}, @encrypted OUTPUT;
             IF @encrypted IS NULL THROW 51106, 'No se pudo cifrar la contraseña.', 1;
             UPDATE dbo.UserRepresentante SET [Password] = @encrypted
+            OUTPUT inserted.RepresentanteId INTO @actualizados
             WHERE Correo_Corporativo = {correo} AND Activo = 1;
+            INSERT dbo.RepresentanteAccesoAuditoria(RepresentanteId,Evento,Exitoso)
+            SELECT RepresentanteId,'recuperacion_completada',1 FROM @actualizados;
+            SET {actualizado} = CASE WHEN EXISTS(SELECT 1 FROM @actualizados) THEN 1 ELSE 0 END;
             """,
             cancellationToken);
-
-        return rowsAffected > 0;
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return actualizado.Value is true;
     }
 
     public Task<Representante?> GetByEmail(string email, CancellationToken cancellationToken = default) =>

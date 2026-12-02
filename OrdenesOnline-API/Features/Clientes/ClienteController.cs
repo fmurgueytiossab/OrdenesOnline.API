@@ -18,6 +18,26 @@ public sealed class ClienteController : ControllerBase
         _service = service;
     }
 
+    [HttpGet("{cosabcli}/saldo-bvl")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<SaldoClienteBvlDTO> SaldoBvl(string cosabcli, [FromQuery] string moneda,
+        [FromServices] SaldoClienteBvlService saldos, CancellationToken ct) =>
+        saldos.ConsultarAsync(Actor, cosabcli, moneda, ct);
+
+    [HttpGet("{cosabcli}/saldos-bvl")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<SaldosClienteBvlDTO> SaldosBvl(string cosabcli, [FromServices] SaldoClienteBvlService saldos,
+        CancellationToken ct) => saldos.ConsultarSaldosAsync(Actor, cosabcli, ct);
+
+    [HttpGet("{cosabcli}/tenencia-bvl")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<TenenciaClienteBvlDTO> TenenciaBvl(string cosabcli, [FromQuery] string instrumento,
+        [FromServices] SaldoClienteBvlService saldos, CancellationToken ct) =>
+        saldos.ConsultarTenenciaAsync(Actor, cosabcli, instrumento, ct);
+
+    private int Actor => int.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var id) ? id
+        : throw new RepresentantesBusinessException("La identidad autenticada no contiene un usuario válido.", 401);
+
     [HttpGet("buscar")]
     [ProducesResponseType<IReadOnlyList<ClienteSearchResult>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

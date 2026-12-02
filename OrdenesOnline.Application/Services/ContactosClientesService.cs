@@ -30,8 +30,9 @@ public sealed class ContactosClientesService(IContactosClientesRepository reposi
         var cosabcli = codigo.Trim();
         if (cosabcli.Length is < 1 or > 6)
             throw new RepresentantesBusinessException("El código de cliente no es válido.", 400);
-        if (request.Correos is null && request.Celular is null)
-            throw new RepresentantesBusinessException("Indique los correos o el celular que desea actualizar.", 400);
+        var celularesFirmantes = NormalizarFirmantes(request.CelularesFirmantes ?? []);
+        if (request.Correos is null && request.Celular is null && celularesFirmantes.Count == 0)
+            throw new RepresentantesBusinessException("Indique los datos de contacto que desea actualizar.", 400);
 
         var celular = request.Celular is null ? null : TelefonoContacto.Normalizar(request.Celular);
         string? emails = null;
@@ -40,10 +41,26 @@ public sealed class ContactosClientesService(IContactosClientesRepository reposi
             var vigente = await repository.LeerCorreoParaEditarAsync(representanteId, cosabcli, request.Revision, ct);
             emails = await NormalizarCorreosAsync(request.Correos, vigente, ct);
         }
-        var result = await repository.ActualizarAsync(representanteId, cosabcli, request.Revision, emails, celular, ct);
-        logger.LogInformation("Contacto de cliente {Cosabcli} guardado por representante {RepresentanteId}. Editó correos {EditoCorreos}, editó celular {EditoCelular}.",
-            cosabcli, representanteId, emails is not null, celular is not null);
+        var result = await repository.ActualizarAsync(representanteId, cosabcli, request.Revision, emails, celular, celularesFirmantes, ct);
+        logger.LogInformation("Contacto de cliente {Cosabcli} guardado por representante {RepresentanteId}. Editó correos {EditoCorreos}, editó celular principal {EditoCelular}, celulares de firmantes enviados {CantidadFirmantes}.",
+            cosabcli, representanteId, emails is not null, celular is not null, celularesFirmantes.Count);
         return Project(result);
+    }
+
+    private static IReadOnlyList<CambioCelularFirmante> NormalizarFirmantes(EditarCelularFirmanteRequest?[] cambios)
+    {
+        var celulares = new List<CambioCelularFirmante>(cambios.Length);
+        var claves = new HashSet<(decimal Item, string TipoApo)>();
+        foreach (var cambio in cambios)
+        {
+            if (cambio?.Celular is null || string.IsNullOrWhiteSpace(cambio.TipoApo))
+                throw new RepresentantesBusinessException("Identifique el firmante y su celular.", 400);
+            var tipo = cambio.TipoApo.Trim();
+            if (!claves.Add((cambio.Item, tipo)))
+                throw new RepresentantesBusinessException("Envíe un solo cambio por firmante.", 400);
+            celulares.Add(new(cambio.Item, tipo, TelefonoContacto.Normalizar(cambio.Celular)));
+        }
+        return celulares;
     }
 
     private async Task<string> NormalizarCorreosAsync(string?[] values, string vigente, CancellationToken ct)
@@ -85,6 +102,14 @@ public sealed class ContactosClientesService(IContactosClientesRepository reposi
         var celular = x.Nucel.Trim();
         var (pais, numero, sugerido, historico) = TelefonoContacto.ParaEdicion(celular);
         return new(x.Cosabcli, x.Nombres, x.ApellidoPaterno, x.ApellidoMaterno, x.EsMancomunado, x.Descripcion,
-            ClienteSearchResult.ParseEmails(x.Emailcli), celular, pais, numero, x.PuedeEditar, x.Revision, sugerido, historico);
+            ClienteSearchResult.ParseEmails(x.Emailcli), celular, pais, numero, x.PuedeEditar, x.Revision, sugerido, historico,
+            x.Firmantes.Select(Project).ToArray());
+    }
+
+    private static FirmanteContactoDTO Project(FirmanteContactoRegistro x)
+    {
+        var celular = x.Nucel.Trim();
+        var (pais, numero, sugerido, historico) = TelefonoContacto.ParaEdicion(celular);
+        return new(x.Item, x.TipoApo, x.NombreCompleto, celular, pais, numero, sugerido, historico);
     }
 }

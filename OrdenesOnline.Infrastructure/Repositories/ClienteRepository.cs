@@ -67,7 +67,7 @@ public sealed class ClienteRepository : IClienteRepository
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var representativeMobileNumbers = new Dictionary<string, IReadOnlyList<string?>>(
+        var firmantesPorCliente = new Dictionary<string, IReadOnlyList<FirmanteOrdenDTO>>(
             StringComparer.OrdinalIgnoreCase);
 
         if (jointClientCodes.Count > 0)
@@ -75,18 +75,24 @@ public sealed class ClienteRepository : IClienteRepository
             var authorizedRepresentatives = await _context.ClientesApoderados
                 .AsNoTracking()
                 .Where(representative => jointClientCodes.Contains(representative.Cosabcli))
+                .OrderBy(representative => representative.Item)
+                .ThenBy(representative => representative.TipoApo)
                 .Select(representative => new
                 {
                     representative.Cosabcli,
+                    representative.Nombres,
+                    representative.Apepat,
+                    representative.Apemat,
                     representative.Nucel
                 })
                 .ToListAsync(cancellationToken);
 
-            representativeMobileNumbers = authorizedRepresentatives
+            firmantesPorCliente = authorizedRepresentatives
                 .GroupBy(representative => representative.Cosabcli, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
                     group => group.Key,
-                    group => (IReadOnlyList<string?>)group.Select(item => item.Nucel).ToList(),
+                    group => (IReadOnlyList<FirmanteOrdenDTO>)group.Select(item => new FirmanteOrdenDTO(
+                        Cliente.NombreCompleto(item.Nombres, item.Apepat, item.Apemat), item.Nucel?.Trim() ?? "")).ToArray(),
                     StringComparer.OrdinalIgnoreCase);
         }
 
@@ -131,9 +137,9 @@ public sealed class ClienteRepository : IClienteRepository
             .Select(cliente =>
             {
                 var isJointAccount = Cliente.IsJointAccount(cliente.FgMancomunado);
-                representativeMobileNumbers.TryGetValue(
+                firmantesPorCliente.TryGetValue(
                     cliente.Cosabcli,
-                    out var authorizedMobileNumbers);
+                    out var firmantes);
                 blockReasons.TryGetValue(cliente.Cosabcli, out var blockReason);
 
                 return ClienteSearchResult.Create(
@@ -145,8 +151,8 @@ public sealed class ClienteRepository : IClienteRepository
                     cliente.Emailcli,
                     cliente.Nucel,
                     isJointAccount,
-                    authorizedMobileNumbers,
-                    blockReason);
+                    firmantes?.Select(firmante => firmante.Celular),
+                    blockReason) with { Firmantes = firmantes ?? [] };
             })
             .ToList();
     }

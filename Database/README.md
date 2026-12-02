@@ -4,10 +4,10 @@ En esta carpeta están los scripts de creación y actualización de OrdenesOnlin
 
 | Situación | Qué ejecutar |
 | --- | --- |
-| Copia de DATAWEB de Producción restaurada en Test | **Update OrdenesOnline.Api.sql**. Aplica solo la migración de esta versión sobre el esquema base existente. |
+| Copia de DATAWEB de Producción restaurada en Test | **Update OrdenesOnline.Api.sql** para completar el esquema del autor de cancelación y las tablas de auditoría de firma y acceso. |
 | Base nueva vacía | **Create OrdenesOnline.Api.sql** para crear el esquema. Si se necesita la carga inicial histórica, usar [Aprovisionamiento integral DATAWEB.sql](../tools/RepresentantesImport/Sql/Legado/Aprovisionamiento%20integral%20DATAWEB.sql). |
 
-El Update se ejecuta en SSMS y cambia únicamente el esquema relacionado con el autor de cancelación. El aprovisionamiento histórico queda en el importador de representantes.
+El Update se ejecuta en SSMS sobre el esquema base existente. El aprovisionamiento histórico queda en el importador de representantes.
 
 ## Si se elimina y se crea nuevamente la base
 
@@ -22,13 +22,22 @@ Para la carga inicial, ejecutar el archivo de aprovisionamiento con `@Aplicar=0`
 ## Actualizar una copia de DATAWEB restaurada en Test
 
 1. Restaurar el respaldo y seleccionar `DATAWEB` de `SvrBD011` (`10.80.1.11`) en SSMS.
-2. Ejecutar `Update OrdenesOnline.Api.sql` con `@Aplicar=0`. `REVISION_ESQUEMA` indica que falta la columna de autor de cancelación o su clave foránea. `AL_DIA` confirma que ambas ya existen.
-3. Si aparecen cambios pendientes, repetir con `@Aplicar=1`. `ESQUEMA_APLICADO` confirma que la transacción agregó los elementos faltantes. Los datos del respaldo, incluidos usuarios, contraseñas, gestores, grupos, reglas y propuestas, se conservan.
+2. Ejecutar `Update OrdenesOnline.Api.sql` con `@Aplicar=0`. `REVISION_ESQUEMA` muestra los indicadores de la columna de autor de cancelación, su clave foránea y cada tabla de auditoría. `AL_DIA` indica que todos están presentes.
+3. Si aparecen cambios pendientes, repetir con `@Aplicar=1`. `ESQUEMA_APLICADO` confirma que la misma transacción agregó los objetos faltantes. Se conservan los datos existentes.
 4. Publicar las versiones compatibles de API y frontend una vez comprobado el esquema.
 
-A fecha de la revisión, DATAWEB de Test ya tenía el esquema base de seguimiento. El cambio de esta versión es `dbo.Propuesta.CanceladoPorRepresentanteId int NULL` con referencia a `dbo.UserRepresentante.RepresentanteId`. La migración parte del esquema de la versión anterior.
+La revisión de DATAWEB en SvrBD011 confirmó que `dbo.Propuesta.CanceladoPorRepresentanteId` y su clave foránea ya existen. La copia revisada tiene pendientes `dbo.PropuestaDocuSignEvento` y `dbo.RepresentanteAccesoAuditoria`.
 
 En el modo de carga inicial, la vista previa muestra identidades negativas para usuarios o grupos todavía inexistentes. Son identificadores temporales del plan.
+
+## Auditoría de firma y acceso
+
+El Update de Test crea las tablas de auditoría que falten. Las bases nuevas reciben las tablas con **Create OrdenesOnline.Api.sql**.
+
+- `dbo.PropuestaDocuSignEvento` guarda cada transición con los estados anterior y nuevo, el origen y la fecha UTC. Los cambios por firmante incluyen `RecipientId` y su función. `PropuestaDocuSignId` permite llegar a la propuesta y al sobre. Los reintentos que conservan el estado no agregan filas.
+- `dbo.RepresentanteAccesoAuditoria` guarda el ID de la cuenta cuando se identifica, el tipo de evento, el resultado y la fecha UTC. Guarda un fallo con ID nulo si el correo no corresponde a una cuenta. Registra la recuperación completada al confirmar el cambio de contraseña y el consumo del token en la misma transacción. La tabla excluye contraseñas, tokens y correos introducidos.
+
+Los historiales se generan a partir de la publicación. Las propuestas y accesos anteriores se conservan tal como están.
 
 ## Correccion de reintentos de envio (16 de noviembre)
 
@@ -89,7 +98,7 @@ Para crear una propuesta, incluso sobre la cartera propia, el preparador debe te
 
 Mis órdenes muestra las propuestas del día en Lima desde su registro al creador, al gestor del cliente guardado en `TitularRepresentanteId` y al ejecutor asignado. La asignación concede acceso a esa propuesta, incluso sin cartera propia del cliente. La cartera compartida y el acceso global de Master se aplican a la consulta de clientes. Las propuestas antiguas sin IDs de creador ni responsables se vinculan al creador por su nombre y correo corporativo registrados.
 
-Los tres roles pueden cancelar una propuesta pendiente, enviada, firmada o ingresada desde Mis órdenes. La API valida la cuenta y la asignación. Si el sobre sigue abierto en DocuSign, se anula antes de registrar la cancelación. El documento firmado y el usuario y la fecha del ingreso original se conservan. La columna Estado muestra quién realizó el ingreso cuando se conoce. El botón Cancelar orden se oculta al confirmarse la cancelación. El filtro ofrece Pendiente, Enviado, Firmado, Ingresado y Cancelado.
+Los tres roles pueden cancelar una propuesta pendiente, enviada, firmada o ingresada desde Mis órdenes. La API valida la cuenta y la asignación. Si el sobre sigue abierto en DocuSign, se anula antes de registrar la cancelación. El estado de firma, el usuario y la fecha del ingreso original se conservan. La columna Estado muestra quién realizó el ingreso cuando se conoce. El botón Cancelar orden se oculta al confirmarse la cancelación. El filtro ofrece Pendiente, Enviado, Firmado, Ingresado y Cancelado.
 
 El creador ve `Esperando ingreso por Miguel` cuando está firmada y el ejecutor puede marcarla como ingresada. La columna Estado muestra `Ingresado por` para órdenes ingresadas y `Cancelado por` para órdenes canceladas desde Mis órdenes. El detalle conserva el historial del ingreso y su hora en Lima. Los nombres se consultan en `UserRepresentante` mediante los IDs guardados en la propuesta.
 
@@ -204,9 +213,9 @@ Referencias: [RESTORE MASTER KEY](https://learn.microsoft.com/en-us/sql/t-sql/st
 
 El Update no borra usuarios, propuestas o tablas ajenas al API. Los campos nuevos de propuestas históricas quedan NULL. No se reconstruyen responsables históricos sin evidencia ni se duplican Propuesta.Estado/Tipo_Orden. Se conservan Pendiente, Aceptado, Cancelado e Ingresado; Enviado/Firmado continúan como estados de presentación derivados de DocuSign.
 
-ClienteService, seguimiento y descarga de documentos reutilizan el alcance central. La creación exige reglas completas y responsables elegibles. Un cliente visible por consulta global pero sin titular configurado sigue siendo consultable, aunque no se inventa un titular para crear su propuesta.
+ClienteService y seguimiento reutilizan el alcance central. La creación exige reglas completas y responsables elegibles. Un cliente visible por consulta global pero sin titular configurado sigue siendo consultable, aunque no se inventa un titular para crear su propuesta.
 
-El portal Clientes usa DocuSign; el portal Representantes mantiene su integración Zapier y su responsable formal autenticado. No se incorporan ejecutores como firmantes ni se agregan campos a plantillas externas automáticamente. Se conserva la descarga del PDF bajo demanda, en memoria, con el sobre completed y las firmas completas. No se reintroducen columnas/worker de archivado.
+El portal Clientes usa DocuSign y el portal Representantes mantiene su integración Zapier y su responsable formal autenticado. Los firmantes corresponden a los titulares. Se retiró la descarga del PDF del portal.
 
 DocuSign de tres titulares conserva Titular1/Titular2/Titular3. `DocuSign__JointThreeTemplateId` identifica la plantilla del ambiente. Los casos de uno/dos titulares mantienen sus plantillas; el caso de tres exige su configuración. RecipientId y FechaCambioEstadoUtc se conservan. No se cambian credenciales ni plantillas del proveedor como parte del SQL.
 

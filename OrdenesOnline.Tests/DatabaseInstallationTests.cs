@@ -30,7 +30,7 @@ public sealed class DatabaseInstallationTests
             await connection.OpenAsync();
             var create = await DatabaseTestScripts.ReadCreate();
             await Execute(connection, create);
-            Assert.Equal(15, await Scalar(connection, "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped=0;"));
+            Assert.Equal(17, await Scalar(connection, "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped=0;"));
             Assert.Equal(8,await Scalar(connection,"SELECT COUNT(*) FROM sys.tables WHERE name IN ('RepresentanteGestor','GrupoRepresentante','GrupoRepresentanteMiembro','RepresentantePerfilRenta','ReglaResponsable','ReglaResponsableOpcion','MotivoAusencia','RepresentanteAusencia');"));
             Assert.Equal(4,await Scalar(connection,"SELECT COUNT(*) FROM dbo.MotivoAusencia;"));
             Assert.Equal(1, await Scalar(connection, """

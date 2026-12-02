@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using OrdenesOnline.Application.Services;
@@ -99,6 +100,10 @@ public sealed class ContactosClientesTests
                         apepat varchar(30) NOT NULL, apemat varchar(30) NOT NULL, descli varchar(60) NOT NULL,
                         tipercli char(1) NOT NULL, fg_mancomunado char(1) NOT NULL, estado char(1) NOT NULL,
                         gestor varchar(6) NOT NULL, emailcli varchar(400) NOT NULL, nucel varchar(15) NOT NULL);
+                    CREATE TABLE dbo.clientes_apoderados(cosabcli varchar(6) NOT NULL, item numeric(2,0) NOT NULL,
+                        tipo_apo char(2) NOT NULL, nombres varchar(60) NOT NULL, apepat varchar(30) NOT NULL,
+                        apemat varchar(30) NOT NULL, nucel varchar(15) NOT NULL, PRIMARY KEY(cosabcli,item,tipo_apo));
+                    CREATE TABLE dbo.clientes_bloqueos(cosabcli varchar(6) NOT NULL, glosa varchar(100) NULL);
                     INSERT dbo.clientes VALUES
                         ('000001','Ana','Garcia','Ruiz','Nombre historico','1','N','0','G00001','correo-legado','987654321'),
                         ('000002','','','','Cuenta conjunta','1','S','0','G00001','uno@example.test; dos@example.test','0014155552671'),
@@ -108,12 +113,20 @@ public sealed class ContactosClientesTests
                         ('000006','Inactivo','Fernandez','','Persona inactiva','1','N','9','G00001','',''),
                         ('000007','','','','Cuenta con marca M','1','M','0','G00003','',''),
                         ('000008','Otro','','','Gestor retirado','1','N','0','G00004','','');
+                    INSERT dbo.clientes_apoderados VALUES
+                        ('000002',1,'01',' Ana ','Garcia','Ruiz',''),
+                        ('000002',2,'01','Juan','Vega','',''),
+                        ('000007',1,'01','Eva','Rojas','Soto',''),
+                        ('000007',1,'02','Luis','Duran','','+51987654322'),
+                        ('000007',3,'01','Raul','Perez','Diaz',''),
+                        ('000003',1,'01','Otro','Perez','','');
                     """);
 
                 await using var app = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(dataweb.ConnectionString).Options);
                 await using var clientDb = new OpersabContactosDbContext(new DbContextOptionsBuilder<OpersabContactosDbContext>().UseSqlServer(opersab.ConnectionString).Options);
-                var config = new RepresentantesConfiguracionRepository(app, TimeProvider.System);
-                var service = new ContactosClientesService(new ContactosClientesRepository(clientDb, app, config),
+                var clock = new FixedTimeProvider("2026-12-02T15:30:00Z");
+                var config = new RepresentantesConfiguracionRepository(app, clock);
+                var service = new ContactosClientesService(new ContactosClientesRepository(clientDb, app, config, clock),
                     NullLogger<ContactosClientesService>.Instance, new Dominios());
                 var page = await service.ListarAsync(1, null, 2, 2, default);
                 Assert.Equal(3, page.Total);
@@ -147,15 +160,72 @@ public sealed class ContactosClientesTests
                 var joint = all.Clientes.Single(x => x.Cosabcli == "000002");
                 Assert.Equal("Cuenta conjunta", joint.Descripcion);
                 Assert.Equal("US", joint.PaisCelular);
+                Assert.Equal(["Ana Garcia Ruiz", "Juan Vega"], joint.Firmantes.Select(x => x.NombreCompleto));
+                Assert.All(joint.Firmantes, x => Assert.Empty(x.Celular));
                 var updated = await service.ActualizarAsync(1, joint.Cosabcli, new()
                 {
                     Revision = joint.Revision, Correos = ["nuevo@example.test", "otro@example.test"],
-                    Celular = new() { Pais = "PL", Numero = "512345678" }
+                    Celular = new() { Pais = "PL", Numero = "512345678" },
+                    CelularesFirmantes = [CelularFirmante(1, "01", "987654321"), CelularFirmante(2, "01", "987654320")]
                 }, default);
                 Assert.Equal(["nuevo@example.test", "otro@example.test"], updated.Correos);
                 Assert.Equal("+48512345678", updated.Celular);
+                Assert.Equal(["+51987654321", "+51987654320"], updated.Firmantes.Select(x => x.Celular));
                 Assert.Equal("Cuenta conjunta|G00001|nuevo@example.test;otro@example.test|+48512345678",
                     await Scalar(opersab, "SELECT CONCAT(descli,'|',gestor,'|',emailcli,'|',nucel) FROM dbo.clientes WHERE cosabcli='000002';"));
+
+                var tres = all.Clientes.Single(x => x.Cosabcli == "000007");
+                Assert.Equal(["Eva Rojas Soto", "Luis Duran", "Raul Perez Diaz"], tres.Firmantes.Select(x => x.NombreCompleto));
+                var duplicado = await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, tres.Cosabcli,
+                    new() { Revision = tres.Revision, CelularesFirmantes = [CelularFirmante(1, "01", "987654322")] }, default));
+                Assert.Equal(400, duplicado.StatusCode);
+                var ajeno = await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, tres.Cosabcli,
+                    new() { Revision = tres.Revision, CelularesFirmantes = [CelularFirmante(2, "01", "987654323")] }, default));
+                Assert.Equal(400, ajeno.StatusCode);
+                var guardado = await service.ActualizarAsync(1, tres.Cosabcli, new()
+                {
+                    Revision = tres.Revision, CelularesFirmantes = [CelularFirmante(1, "02", "987654324")]
+                }, default);
+                Assert.Equal(["", "+51987654324", ""], guardado.Firmantes.Select(x => x.Celular));
+                Assert.Equal("+51987654324", await Scalar(opersab, "SELECT nucel FROM dbo.clientes_apoderados WHERE cosabcli='000007' AND item=1 AND tipo_apo='02';"));
+                Assert.Equal("", await Scalar(opersab, "SELECT nucel FROM dbo.clientes_apoderados WHERE cosabcli='000007' AND item=1 AND tipo_apo='01';"));
+                Assert.Equal(409, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, tres.Cosabcli,
+                    new() { Revision = tres.Revision, CelularesFirmantes = [CelularFirmante(3, "01", "987654323")] }, default))).StatusCode);
+                Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(2, tres.Cosabcli,
+                    new() { Revision = guardado.Revision, CelularesFirmantes = [CelularFirmante(3, "01", "987654323")] }, default))).StatusCode);
+
+                var repetido = await service.ActualizarAsync(1, tres.Cosabcli, new()
+                {
+                    Revision = guardado.Revision, CelularesFirmantes = [CelularFirmante(1, "02", "987654324")]
+                }, default);
+                Assert.Equal(guardado.Revision, repetido.Revision);
+
+                var auditoria = await config.AuditAsync(default);
+                Assert.Equal(3, auditoria.Count);
+                Assert.All(auditoria, fila =>
+                {
+                    Assert.Equal(1, fila.ActorRepresentanteId);
+                    Assert.Equal("contacto-cliente", fila.Entidad);
+                    Assert.Equal(clock.GetUtcNow().UtcDateTime, fila.FechaUtc);
+                    Assert.Null(fila.AntesJson);
+                });
+                Assert.Equal("""
+                    {"Campos":["clientes.nucel"],"Firmantes":[]}
+                    """, auditoria.Single(x => x.Clave == "000001").DespuesJson);
+                using var detalleConjunta = JsonDocument.Parse(auditoria.Single(x => x.Clave == "000002").DespuesJson);
+                Assert.Equal(["clientes.emailcli", "clientes.nucel", "clientes_apoderados.nucel"],
+                    detalleConjunta.RootElement.GetProperty("Campos").EnumerateArray().Select(x => x.GetString()));
+                Assert.Equal("""
+                    [{"Item":1,"TipoApo":"01"},{"Item":2,"TipoApo":"01"}]
+                    """, detalleConjunta.RootElement.GetProperty("Firmantes").GetRawText());
+                Assert.Equal("""
+                    {"Campos":["clientes_apoderados.nucel"],"Firmantes":[{"Item":1,"TipoApo":"02"}]}
+                    """, auditoria.Single(x => x.Clave == "000007").DespuesJson);
+
+                await using var replica = new OpersabDbContext(new DbContextOptionsBuilder<OpersabDbContext>().UseSqlServer(opersab.ConnectionString).Options);
+                var buscados = Assert.Single(await new ClienteRepository(replica).SearchAsync("Cuenta conjunta", 10, ["G00001"]));
+                Assert.Equal(updated.Firmantes.Select(x => (x.NombreCompleto, x.Celular)),
+                    buscados.Firmantes.Select(x => (x.NombreCompleto, x.Celular)));
 
                 clientDb.ChangeTracker.Clear();
                 await Execute(opersab, "UPDATE dbo.clientes SET gestor='G00002' WHERE cosabcli='000001';");
@@ -166,6 +236,17 @@ public sealed class ContactosClientesTests
                 Assert.Equal(404, (await Assert.ThrowsAsync<RepresentantesBusinessException>(() => service.ActualizarAsync(1, joint.Cosabcli,
                     new() { Revision = updated.Revision, Celular = new() { Pais = "PE", Numero = "987654321" } }, default))).StatusCode);
                 Assert.Equal("correo-legado", await Scalar(opersab, "SELECT emailcli FROM dbo.clientes WHERE cosabcli='000001';"));
+
+                await Execute(dataweb, """
+                    ALTER TABLE dbo.RepresentanteConfiguracionAuditoria WITH NOCHECK
+                    ADD CONSTRAINT CK_PruebaRechazoContacto CHECK (Entidad <> 'contacto-cliente');
+                    """);
+                await Assert.ThrowsAsync<DbUpdateException>(() => service.ActualizarAsync(1, tres.Cosabcli, new()
+                {
+                    Revision = guardado.Revision, CelularesFirmantes = [CelularFirmante(1, "02", "987654325")]
+                }, default));
+                Assert.Equal("+51987654324", await Scalar(opersab, "SELECT nucel FROM dbo.clientes_apoderados WHERE cosabcli='000007' AND item=1 AND tipo_apo='02';"));
+                Assert.Equal(3, (await config.AuditAsync(default)).Count);
             });
         });
 
@@ -230,6 +311,9 @@ public sealed class ContactosClientesTests
     private static ContactosClientesService CreateService(RepositorySpy repository, Dominios? dominios = null) =>
         new(repository, NullLogger<ContactosClientesService>.Instance, dominios ?? new Dominios());
 
+    private static EditarCelularFirmanteRequest CelularFirmante(decimal item, string tipo, string numero) =>
+        new() { Item = item, TipoApo = tipo, Celular = new() { Pais = "PE", Numero = numero } };
+
     private sealed class Dominios : IVerificadorDominioCorreo
     {
         public List<string> Consultados { get; } = [];
@@ -257,7 +341,7 @@ public sealed class ContactosClientesTests
             Task.FromResult(CorreoVigente);
 
         public Task<ContactoClienteRegistro> ActualizarAsync(int representanteId, string cosabcli, string revision,
-            string? emailcli, string? nucel, CancellationToken ct)
+            string? emailcli, string? nucel, IReadOnlyList<CambioCelularFirmante> celularesFirmantes, CancellationToken ct)
         {
             Emailcli = emailcli;
             Nucel = nucel;

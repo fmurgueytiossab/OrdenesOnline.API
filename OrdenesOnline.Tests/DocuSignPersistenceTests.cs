@@ -12,7 +12,7 @@ public sealed class DocuSignPersistenceTests
     // Opt-in: usa exclusivamente LocalDB y una base temporal creada por esta prueba.
     // PowerShell: $env:ORDENESONLINE_RUN_LOCALDB_TESTS='1'; dotnet test ... --no-restore
     [LocalDbFact]
-    public async Task EnvelopeTransitionsPersistWithoutDownloadMetadata()
+    public async Task EnvelopeAndSignerTransitionsAreAuditedOnlyWhenTheirStateChanges()
     {
         var database = "OrdenesOnline_DocuSignTest_" + Guid.NewGuid().ToString("N");
         var settings = new SqlConnectionStringBuilder
@@ -64,17 +64,55 @@ public sealed class DocuSignPersistenceTests
                 Firmantes = signers.Select(s => s with { Estado = "completed" }).ToArray()
             }, default);
             await AssertStored(tracked.Id, terminal, "Cancelado");
+            var audit = await Events(tracked.Id);
+            Assert.Equal(count + 2, audit.Count);
+            Assert.Equal((null, null, "created", "registro", null), audit[0]);
+            Assert.Equal((null, "created", terminal, "docusign", date), audit[1]);
+            Assert.Equal(signers.Select(s => ((string?)s.RecipientId, (string?)"created", s.Estado, "docusign", (DateTime?)null)),
+                audit.Skip(2));
         }
 
         var approved = await Register(++proposalId, 2);
-        Assert.Equal(approved.Id, (await repository.FindByProposalAsync(approved.PropuestaId, account, default))?.Id);
-        Assert.Null(await repository.FindByProposalAsync(approved.PropuestaId, Guid.NewGuid(), default));
+        await repository.ConfirmSentAsync(approved.PropuestaId, approved.EnvelopeId, default);
+        await repository.ConfirmSentAsync(approved.PropuestaId, approved.EnvelopeId, default);
         var partial = approved.Firmantes.Select((s, i) => s with { Estado = i == 0 ? "completed" : "sent" }).ToArray();
+        await repository.ApplyAsync(approved, new("sent", date, null, partial), default);
         await repository.ApplyAsync(approved, new("sent", date, null, partial), default);
         await AssertStored(approved.Id, "sent", "Pendiente");
         var complete = partial.Select(s => s with { Estado = "completed", FechaFirmaUtc = date.AddMinutes(1) }).ToArray();
         await repository.ApplyAsync(approved, new("completed", date.AddMinutes(1), date.AddMinutes(1), complete), default);
+        await repository.ApplyAsync(approved, new("completed", date.AddMinutes(1), date.AddMinutes(1), complete), default);
+        await repository.ConfirmSentAsync(approved.PropuestaId, approved.EnvelopeId, default);
         await AssertStored(approved.Id, "completed", "Aceptado");
+        Assert.Equal([
+            (null, null, "created", "registro", null),
+            (null, "created", "sent", "envio", null),
+            ("1", "created", "completed", "docusign", null),
+            ("2", "created", "sent", "docusign", null),
+            (null, "sent", "completed", "docusign", date.AddMinutes(1)),
+            ("2", "sent", "completed", "docusign", date.AddMinutes(1))
+        ], await Events(approved.Id));
+
+        var withoutProviderDate = await Register(++proposalId, 1);
+        await repository.ApplyAsync(withoutProviderDate,
+            new("voided", date, null, withoutProviderDate.Firmantes, FechaCambioEstadoInformada: false), default);
+        Assert.Equal((null, "created", "voided", "docusign", null), (await Events(withoutProviderDate.Id)).Last());
+
+        async Task<List<(string? Recipient, string? Before, string After, string Origin, DateTime? ProviderDate)>> Events(long id)
+        {
+            await using var command = new SqlCommand("""
+                SELECT RecipientId,EstadoAnterior,EstadoNuevo,Origen,FechaProveedorUtc
+                FROM dbo.PropuestaDocuSignEvento WHERE PropuestaDocuSignId=@id ORDER BY EventoId;
+                """, connection);
+            command.Parameters.AddWithValue("@id", id);
+            var result = new List<(string?, string?, string, string, DateTime?)>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                result.Add((reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetDateTime(4)));
+            return result;
+        }
+
         async Task<DocuSignSobre> Register(int id, int count)
         {
             await DatabaseTestScripts.InsertProposal(connection, id);

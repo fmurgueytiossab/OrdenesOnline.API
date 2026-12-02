@@ -1,4 +1,8 @@
+using OrdenesOnline.Domain.entities;
+
 namespace OrdenesOnline.Domain.DTO;
+
+public sealed record FirmanteOrdenDTO(string NombreCompleto, string Celular);
 
 public sealed record ClienteSearchResult(
     string Cosabcli,
@@ -7,6 +11,8 @@ public sealed record ClienteSearchResult(
     IReadOnlyList<string> Nucel,
     string? BloqueoMotivo)
 {
+    public IReadOnlyList<FirmanteOrdenDTO> Firmantes { get; init; } = [];
+
     public static ClienteSearchResult Create(
         string cosabcli,
         string? names,
@@ -22,22 +28,12 @@ public sealed record ClienteSearchResult(
             cosabcli,
             isJointAccount
                 ? clientDescription?.Trim() ?? string.Empty
-                : BuildFullName(names, paternalSurname, maternalSurname),
+                : Cliente.NombreCompleto(names, paternalSurname, maternalSurname),
             ParseEmails(emails),
             isJointAccount
                 ? ParseMobileNumbers(authorizedRepresentativeMobileNumbers ?? [])
                 : ParseMobileNumbers([mobileNumber]),
             string.IsNullOrWhiteSpace(blockReason) ? null : blockReason.Trim());
-
-    private static string BuildFullName(
-        string? names,
-        string? paternalSurname,
-        string? maternalSurname) =>
-        string.Join(
-            ' ',
-            new[] { names, paternalSurname, maternalSurname }
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Select(value => value!.Trim()));
 
     public static IReadOnlyList<string> ParseEmails(string? value) =>
         string.IsNullOrWhiteSpace(value)
